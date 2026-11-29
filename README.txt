@@ -83,7 +83,13 @@ Teacher  Your classes and groups -> open one. "Assign practice to
          teacher view, never to students or parents.
          Removing a student from a group and deleting a group both ask for
          confirmation first.
-Assign   Pick the type of practice (Everyday Life or Faith-based), then
+Assign   "Assign practice" is on every student card (Parent page) and every
+         class or group card (Teacher page), and again inside each
+         student profile and class page. On a class page, "Assign to"
+         chooses everyone in the class or just one student.
+         What is assigned shows under "Up next" for the student and under
+         "Assigned and waiting" for the parent or teacher.
+         Pick the type of practice (Everyday Life or Faith-based), then
          "Assign" a practice (it goes into the student's Up next) or mark
          it "Optional" (available, not required). Students see who each
          practice is from.

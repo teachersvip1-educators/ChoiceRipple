@@ -303,6 +303,7 @@
   var play = null;           // { id, mode, step 1-5, sel, note, first }
   var sessionDone = [];      // scenario ids finished since the app opened
   var libGroup = 'all', assignGroup = 'everyday';
+  var assignWho = {};        // on a class page: who the assign list is for ('all' or one student's id)
   var lastPage = '#/';       // last page that was not a practice or a preview
   var lastRole = 'home';     // which tab stays lit while an adult previews or browses the library
   var lookNow = null;        // whose character is drawn into the pictures on this page
@@ -467,6 +468,21 @@
     d.showModal();
     d.querySelector('[data-no]').focus();
   }
+  /* who a practice is from, as the adult looking at it should read it */
+  function whoLabel(sid, id, role) {
+    var e = assignEntry(sid, id);
+    return !e ? '' : (e.by === role ? (e.opt ? 'Offered by you' : 'Assigned by you') : (e.by === 'teacher' ? 'From ' + esc(state.teacher.name) : 'From a parent') + (e.opt ? ' · optional' : ''));
+  }
+  /* the Assign / Optional buttons beside each scenario when the list is for one student */
+  function studentRowBtns(sid, role) {
+    return function (s) {
+      var d = isDone(sid, s.id), e = assignEntry(sid, s.id), mine = !!e && e.by === role, viaGroup = mine && e.g && group(e.g);
+      return d ? '<span class="status done">' + ICON.check + ' Completed</span>'
+        : viaGroup ? '<span class="status assigned">' + ICON.check + ' ' + (e.opt ? 'Optional for' : 'Assigned to') + ' everyone in ' + esc(viaGroup.name) + '</span>'
+        : e && !mine ? '<span class="status assigned">' + whoLabel(sid, s.id, role) + '</span>'
+        : pairBtns('assign', ' data-by="' + role + '" data-sid="' + sid + '" data-id="' + s.id + '"', mine ? (e.opt ? 'optional' : 'assigned') : '');
+    };
+  }
   function pairBtns(act, attrs, on) {
     var b = function (opt, isOn, label) {
       return '<button type="button" class="btn small ' + (isOn ? 'on' : 'ghost') + '" data-act="' + act + '"' + attrs + (opt ? ' data-opt="1"' : '') + ' aria-pressed="' + isOn + '">' + (isOn ? ICON.check + ' ' : '') + label + '</button>';
@@ -516,7 +532,7 @@
     var nx = nextId && D.scenario(nextId);
     var rows = function (ids) { return '<div class="rows">' + ids.map(function (id) { return scenarioRow(st, D.scenario(id)); }).join('') + '</div>'; };
     var up = nx
-      ? '<section class="upnext">' + rings('', 8) + '<div class="upnext-main">' + art(nx.id, 'art-card') + '<div><p class="eyebrow">' + (going ? 'Finish this one first' : 'Up next') + (assignEntry(st.id, nx.id) ? ' · ' + esc(fromLabel(st.id, nx.id)) : '') + (nxOpt ? ' · optional' : '') + '</p><h2>' + esc(nx.title) + '</h2><div class="row-tags">' + chip(nx.topic) + '<span class="place">' + ICON.pin + esc(nx.place) + '</span></div></div></div>' +
+      ? '<section class="upnext">' + rings('', 8) + '<div class="upnext-main">' + art(nx.id, 'art-card') + '<div><p class="eyebrow">' + (going ? 'Finish this one first' : 'Start here') + (assignEntry(st.id, nx.id) ? ' · ' + esc(fromLabel(st.id, nx.id)) : '') + (nxOpt ? ' · optional' : '') + '</p><h2>' + esc(nx.title) + '</h2><div class="row-tags">' + chip(nx.topic) + '<span class="place">' + ICON.pin + esc(nx.place) + '</span></div></div></div>' +
         '<a class="btn sun big" href="#/practice/' + nx.id + '">' + (going ? 'Keep going ' : 'Start practice ') + ICON.arrow + '</a></section>'
       : '<section class="upnext all-done">' + rings('', 8) + '<div><p class="eyebrow">' + (done.length ? 'All caught up' : 'Nothing assigned yet') + '</p><h2>' + (done.length ? 'You’ve finished everything assigned to you.' : 'Your practices will show up here.') + '</h2><p>' + (done.length ? 'You can practice one again below to try a different choice.' : 'Ask your parent or teacher to assign your first practice.') + '</p></div></section>';
     return '<div class="page">' +
@@ -525,7 +541,7 @@
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a><button type="button" class="btn small quiet" data-act="switch-student">' + (ACCESS ? 'Sign out' : 'Switch student') + '</button></div>' +
       '</section>' + up +
-      (w.length ? '<section class="block"><div class="block-head"><h2>Assigned to you</h2><p>' + plural(w.length, 'practice') + ' picked for you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
+      (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
     '</div>';
@@ -855,7 +871,7 @@
   /* one student's own profile and progress — shared by the parent and teacher views */
   function studentReport(st, ctx) {
     var sid = st.id;
-    function who(id) { var e = assignEntry(sid, id); return !e ? '' : (e.by === ctx.role ? (e.opt ? 'Offered by you' : 'Assigned by you') : (e.by === 'teacher' ? 'From ' + esc(state.teacher.name) : 'From a parent') + (e.opt ? ' · optional' : '')); }
+    function who(id) { return whoLabel(sid, id, ctx.role); }
     var done = doneList(sid), w = waiting(sid), opts = optional(sid), total = scopeCount(sid), pct = total ? Math.round(done.length / total * 100) : 0, fn = esc(first(st.name));
     var topicsTouched = D.topics.filter(function (t) { return done.some(function (s) { return s.topic === t.id; }); }).length;
     var second = done.filter(function (s) { var t = rec(sid, s.id).tries; return t.length > 1; }).length;
@@ -875,12 +891,7 @@
       var all = D.scenarios.filter(function (s) { return s.topic === t.id; }), d = all.filter(function (s) { return isDone(sid, s.id); }).length;
       return '<li><span class="tname">' + esc(t.short || t.name) + '</span><span class="tbar" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '"><i style="width:' + (d / all.length * 100) + '%"></i></span><span class="tnum">' + d + '/' + all.length + '</span></li>';
     }).join('');
-    var assign = assignList(function (s) {
-      var d = isDone(sid, s.id), e = assignEntry(sid, s.id), mine = !!e && e.by === ctx.role;
-      return d ? '<span class="status done">' + ICON.check + ' Completed</span>'
-        : e && !mine ? '<span class="status assigned">' + who(s.id) + '</span>'
-        : pairBtns('assign', ' data-by="' + ctx.role + '" data-sid="' + sid + '" data-id="' + s.id + '"', mine ? (e.opt ? 'optional' : 'assigned') : '');
-    });
+    var assign = assignList(studentRowBtns(sid, ctx.role));
     var whoChip = function (id) { var t = who(id); return t ? '<span class="status assigned">' + t + '</span>' : ''; };
     var queued = w.concat(opts), startedN = queued.filter(function (id) { return isStarted(sid, id); }).length;
     var lastTry = done.length ? rec(sid, done[0].id).tries : null;
@@ -902,7 +913,7 @@
         '<div class="stat ring"><strong>' + topicsTouched + '<small>/' + D.topics.length + '</small></strong><span>Topics practiced</span><span class="donut soft" style="--p:' + Math.round(topicsTouched / D.topics.length * 100) + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + second + '</strong><span>Went back to try a different choice</span></div>' +
       '</section>' +
-      '<section class="panel"><div class="block-head"><h2>Assigned to ' + fn + '</h2><p>' + (queued.length ? 'Who assigned each practice, and whether ' + fn + ' has started it. ' + fn + ' sees the assigned ones first, then the optional ones.' : 'Nothing is waiting right now.') + '</p></div>' +
+      '<section class="panel"><div class="block-head"><h2>Assigned and waiting</h2><p>' + (queued.length ? 'Everything in ' + fn + '’s “Up next”: who assigned it, and whether ' + fn + ' has started it. Optional ones come last.' : 'Nothing is waiting right now.') + '</p></div>' +
         (queued.length ? '<ul class="waitlist">' + waitRows + '</ul>' : '<p class="empty">' + (done.length ? fn + ' has finished everything assigned. ' : '') + 'Use “Assign practice to ' + fn + '” to add a practice.</p>') + '</section>' +
       fold('done', 'Completed practices',
         done.length ? '<strong>' + plural(done.length, 'practice') + '</strong> finished · last one ' + fmtDate(lastTry[lastTry.length - 1].at).toLowerCase() + '. Open to see each choice, what ' + fn + ' read, and what ' + fn + ' wrote.' : 'Nothing completed yet.',
@@ -981,7 +992,11 @@
         '<span class="rrow-actions"><a class="btn small ghost" href="#/teacher/s/' + st.id + '">View progress</a>' +
         '<button type="button" class="btn small quiet" data-act="roster-remove" data-g="' + g.id + '" data-sid="' + st.id + '" aria-label="Remove ' + esc(st.name) + ' from ' + esc(g.name) + '">Remove</button></span></li>';
     }).join('');
-    var assign = assignList(function (s) {
+    var toWho = assignWho[g.id], one = toWho && g.students.indexOf(toWho) >= 0 ? student(toWho) : null;
+    var whoPick = sts.length ? '<label class="field who-pick"><span>Assign to</span><select id="assignWho" data-g="' + g.id + '">' +
+      '<option value="all">Everyone in ' + esc(g.name) + ' (' + plural(sts.length, 'student') + ')</option>' +
+      sts.map(function (st) { return '<option value="' + st.id + '"' + (one && one.id === st.id ? ' selected' : '') + '>Only ' + esc(st.name) + '</option>'; }).join('') + '</select></label>' : '';
+    var assign = whoPick + assignList(one ? studentRowBtns(one.id, 'teacher') : function (s) {
       return pairBtns('gassign', ' data-g="' + g.id + '" data-id="' + s.id + '"', g.assigned.indexOf(s.id) >= 0 ? 'assigned' : g.optional.indexOf(s.id) >= 0 ? 'optional' : '');
     });
     var cls = g.kind === 'Class' ? 'class' : 'group', optIds = g.optional.filter(D.scenario);
@@ -1005,9 +1020,10 @@
         '<div class="stat"><strong>' + k.ids.length + '</strong><span>Scenarios assigned to this ' + cls + '</span></div>' +
         '<div class="stat"><strong>' + k.notStarted + '</strong><span>' + (k.notStarted === 1 ? 'Student hasn’t' : 'Students haven’t') + ' started the assigned practice</span></div>' +
       '</section>' +
-      '<section class="panel"><div class="block-head"><h2>Assigned to this ' + cls + '</h2><p>' + (assignedRows ? 'Every student in ' + esc(g.name) + ' has these. Each row shows how far the ' + cls + ' has got.' : 'Nothing is assigned to this ' + cls + ' yet.') + '</p></div>' +
+      '<section class="panel"><div class="block-head"><h2>Assigned and waiting</h2><p>' + (assignedRows ? 'Assigned to everyone in ' + esc(g.name) + '. Each row shows how far the ' + cls + ' has got.' : 'Nothing is assigned to this ' + cls + ' yet.') + '</p></div>' +
         (assignedRows ? '<ul class="waitlist">' + assignedRows + '</ul>' : '<p class="empty">Use “Assign practice to everyone” to pick the first scenario.</p>') + '</section>' +
-      fold('assign', 'Assign practice to everyone', '<strong>Assign</strong> puts a practice in “Up next” for each student in ' + esc(g.name) + '. <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, !assignedRows) +
+      fold('assign', one ? 'Assign practice to ' + esc(first(one.name)) : 'Assign practice to everyone',
+        '<strong>Assign</strong> puts a practice in “Up next” for ' + (one ? esc(first(one.name)) + ' only' : 'each student in ' + esc(g.name)) + '. <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, !assignedRows) +
       '<section class="panel"><div class="block-head"><h2>Students</h2><p>Open a student to see their own profile, choices, and reflections.</p></div>' +
         (sts.length ? '<ul class="roster">' + roster + '</ul>' : '<p class="empty">No students yet. Add one below.</p>') +
         '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
@@ -1212,6 +1228,11 @@
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if (t.id === 'assignWho') {
+      assignWho[t.getAttribute('data-g')] = t.value;
+      keepPlace(t, '#assignWho');
+      return;
+    }
     if (t.name === 'choice' && play) {
       play.sel = t.value;
       var s = D.scenario(play.id);

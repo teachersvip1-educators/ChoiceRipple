@@ -932,3 +932,13 @@ dialog.ask .actions { justify-content: flex-end; margin-top: 22px; }
 .kid-main h2 a:hover { color: var(--violet-ink); text-decoration: underline; text-underline-offset: 4px; }
 article.kid:hover { transform: none; }
 @media (max-width: 560px) { .kid-acts .btn { flex: 1 1 auto; } }
+
+/* ── class assign list: who gets it ── */
+.who-pick { display: block; max-width: 420px; margin-bottom: 20px; }
+.who-pick select { width: 100%; }
+.fold-body > .who-pick { margin-top: 0; }
+@media (min-width: 561px) {
+  .agroups .arow { flex-wrap: wrap; }
+  .agroups .arow-main { flex: 1 1 170px; }
+  .agroups .arow > .status { margin-left: auto; }
+}
