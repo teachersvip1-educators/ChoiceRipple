@@ -1101,3 +1101,25 @@ body[data-view="practice"] .roles, body[data-view="preview"] .roles { display: n
 :root[data-theme="light"] body::before { opacity: .55; }
 :root[data-theme="light"] .hero .accent { color: #6a4ff0; }
 :root[data-theme="light"] .pill.is-on .w.is-now, :root[data-theme="light"] .speak.is-on .w.is-now { background-color: rgba(255, 255, 255, .3); box-shadow: 0 0 0 3px rgba(255, 255, 255, .3); text-decoration-color: #fff; }
+
+/* ───────── accounts: header corner, demo bar, log-in page ───────── */
+.acct { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
+.acct:empty { display: none; }
+.acct-who { font-weight: 700; font-size: 14px; color: var(--ink-2); max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-demo { display: inline-flex; align-items: center; min-height: 32px; padding: 4px 12px; border-radius: 99px; background: rgba(255, 196, 77, .16); color: var(--hi); font-weight: 800; font-size: 13px; letter-spacing: .02em; }
+.sync-note { font-size: 13px; color: var(--ink-3, var(--ink-2)); white-space: nowrap; }
+.sync-note:empty { display: none; }
+.sync-note.is-warn { color: var(--risky-ink); white-space: normal; max-width: 30ch; }
+.modebar { border-bottom: 1px solid var(--line); background: rgba(255, 196, 77, .10); }
+.modebar[hidden] { display: none; }
+.modebar p { max-width: 1180px; margin: 0 auto; padding: 10px 20px; font-size: 14.5px; color: var(--ink-2); }
+.modebar a, .modebar .linklike { font-weight: 700; margin-left: 4px; }
+.acct-page .acct-form { text-align: left; }
+.acct-page .optchips { display: flex; gap: 8px; flex-wrap: wrap; }
+.demo-box { margin-top: 26px; padding: 18px 20px; border-radius: 18px; border: 1px dashed var(--line-2); background: rgba(var(--veil), .04); text-align: left; }
+.demo-box h2 { font-size: 18px; margin: 0 0 6px; }
+.demo-box p { margin: 0 0 12px; color: var(--ink-2); font-size: 15px; }
+/* a signed-in student has no parent or teacher view */
+body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"] .roles a[data-nav="teacher"], body[data-mode="student"] .roles a[data-nav="pricing"] { display: none; }
+@media (max-width: 900px) { .acct-who { display: none; } }
+@media (max-width: 560px) { .acct { order: 1; margin-left: auto; } .sync-note { display: none; } .modebar p { padding: 9px 16px; font-size: 14px; } }

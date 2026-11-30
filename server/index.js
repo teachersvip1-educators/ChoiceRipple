@@ -1,0 +1,342 @@
+/* ChoiceLab server: serves the app, keeps parent and teacher accounts, student sign-in with an
+   access code and PIN, everyone's saved work, and the scenarios, in Postgres.
+
+   Accounts: each parent or teacher account has one workspace (its students, classes and
+   assignments) stored as a JSON document, and one row per student holding that student's
+   access code, hashed PIN and progress. Students write only their own progress and character.
+
+   Without a database (no DATABASE_URL on Railway) the server still serves the app, which then
+   runs as the demo only. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const DB = require('./db');
+const content = require('./content');
+const A = require('./auth');
+
+const ROOT = path.resolve(__dirname, '..');
+/* for trying it on your own computer: node server/index.js --port 8780 --memory */
+const argv = process.argv.slice(2);
+if (argv.indexOf('--memory') >= 0) process.env.LOCAL_DB = 'memory';
+if (argv.indexOf('--port') >= 0) process.env.PORT = argv[argv.indexOf('--port') + 1];
+const PORT = Number(process.env.PORT || 8080);
+const ADULT_DAYS = 30, STUDENT_DAYS = 7;
+const PIN_TRIES = 5, LOGIN_TRIES = 10, LOCK_MIN = 15;
+
+let db = null;
+let contentJs = null, contentAt = 0;
+
+const app = express();
+app.set('trust proxy', 1); /* Railway sits in front: trust its X-Forwarded-* so cookies are Secure on https */
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+app.use('/api', express.json({ limit: '3mb' }));
+/* every change goes through fetch with this header, which another site cannot add without our permission */
+app.use('/api', (req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && req.get('X-ChoiceLab') !== '1') return res.status(403).json({ error: 'Missing request header.' });
+  next();
+});
+
+const h = fn => (req, res, next) => fn(req, res, next).catch(next);
+const isObj = o => !!o && typeof o === 'object' && !Array.isArray(o);
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const bytes = o => Buffer.byteLength(JSON.stringify(o));
+const SID = /^[A-Za-z0-9_-]{1,24}$/;
+const fail = (res, code, msg) => res.status(code).json({ error: msg });
+const needDb = (req, res, next) => (db ? next() : fail(res, 503, 'Accounts are not available on this server yet.'));
+
+/* ───────── sessions ───────── */
+async function who(req) {
+  if (req._who !== undefined) return req._who;
+  req._who = null;
+  const t = A.readCookie(req, A.COOKIE);
+  if (!t || !db) return null;
+  const rows = await db.q(
+    `select s.account_id, s.sid, a.name, a.email, a.role, a.plan from sessions s join accounts a on a.id = s.account_id
+     where s.token_hash = $1 and s.expires_at > now()`, [A.tokenHash(t)]);
+  if (!rows.length) return null;
+  const r = rows[0];
+  if (r.sid && !(await db.q('select 1 from students where account_id = $1 and sid = $2', [r.account_id, r.sid])).length) return null;
+  req._who = { accountId: r.account_id, sid: r.sid || null, name: r.name, email: r.email, role: r.role, plan: r.plan };
+  return req._who;
+}
+async function startSession(req, res, accountId, sid) {
+  const t = A.newToken(), days = sid ? STUDENT_DAYS : ADULT_DAYS;
+  await db.q(`insert into sessions (token_hash, account_id, sid, expires_at) values ($1, $2, $3, now() + ($4 || ' days')::interval)`, [A.tokenHash(t), accountId, sid || null, String(days)]);
+  A.setCookie(req, res, t, days * 86400);
+  db.q('delete from sessions where expires_at < now()').catch(() => {});
+}
+const adultOnly = h(async (req, res, next) => { const w = await who(req); if (!w || w.sid) return fail(res, 401, 'Please log in.'); next(); });
+const studentOnly = h(async (req, res, next) => { const w = await who(req); if (!w || !w.sid) return fail(res, 401, 'Please sign in.'); next(); });
+
+/* ───────── workspace documents ───────── */
+function emptyDoc(name) {
+  return { v: 1, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], assigned: {}, teacher: { name: name, role: 'Teacher' } };
+}
+/* what a saved workspace has to look like; returns a reason when it doesn't */
+function badDoc(d) {
+  if (!isObj(d)) return 'The saved data is not in the right shape.';
+  if (!Array.isArray(d.students) || d.students.length > 600) return 'Too many students.';
+  const seen = new Set();
+  for (const s of d.students) {
+    if (!isObj(s) || !SID.test(String(s.id)) || seen.has(s.id)) return 'A student is missing an id.';
+    if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > 80) return 'A student name is missing or too long.';
+    seen.add(s.id);
+  }
+  if (!Array.isArray(d.family) || !Array.isArray(d.groups) || d.groups.length > 300) return 'The saved classes are not in the right shape.';
+  if (!isObj(d.assigned) || !isObj(d.teacher)) return 'The saved data is not in the right shape.';
+  if (bytes(d) > 2500000) return 'There is too much saved data in this account.';
+  return null;
+}
+function cleanDoc(d) {
+  const o = Object.assign({}, d);
+  delete o.progress; delete o.active;
+  o.students = d.students.map(s => { const c = Object.assign({}, s); delete c.pin; return c; });
+  return o;
+}
+function badProgress(p) { return !isObj(p) ? 'Progress is not in the right shape.' : bytes(p) > 400000 ? 'Too much progress for one student.' : null; }
+function badLook(l) {
+  if (!isObj(l) || Object.keys(l).length > 20) return true;
+  return Object.keys(l).some(k => !/^[a-z]{1,12}$/i.test(k) || !((typeof l[k] === 'string' && l[k].length <= 40) || typeof l[k] === 'number'));
+}
+
+async function fullState(q, accountId) {
+  const w = (await q('select doc, version from workspaces where account_id = $1', [accountId]))[0];
+  const progress = {};
+  (await q('select sid, progress from students where account_id = $1', [accountId])).forEach(r => { progress[r.sid] = r.progress; });
+  return { version: w.version, doc: w.doc, progress };
+}
+/* a student sees their own profile, assignments and progress, and the name their teacher goes by */
+async function studentState(q, accountId, sid) {
+  const w = (await q('select doc from workspaces where account_id = $1', [accountId]))[0];
+  const me = w.doc.students.find(s => s.id === sid);
+  const row = (await q('select progress from students where account_id = $1 and sid = $2', [accountId, sid]))[0];
+  return {
+    version: 0,
+    doc: { v: 1, nextId: 1, nextGroup: 1, family: [], groups: [], students: me ? [me] : [], assigned: { [sid]: (w.doc.assigned || {})[sid] || [] }, teacher: w.doc.teacher || { name: '', role: 'Teacher' } },
+    progress: { [sid]: row ? row.progress : {} }
+  };
+}
+
+/* ───────── API ───────── */
+const loginLimit = A.limiter(30, LOCK_MIN * 60000);
+const signupLimit = A.limiter(10, 60 * 60000);
+const pinLimit = A.limiter(120, LOCK_MIN * 60000); /* a whole classroom can share one address */
+
+app.get('/api/health', (req, res) => res.json({ ok: true, db: !!db }));
+
+app.get('/api/me', h(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const w = await who(req);
+  if (!w) return res.json({ db: !!db, who: null });
+  if (w.sid) {
+    const st = await studentState(db.q, w.accountId, w.sid);
+    const me = st.doc.students[0] || {};
+    return res.json({ db: true, who: { type: 'student', sid: w.sid, name: me.name || '' } });
+  }
+  res.json({ db: true, who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.plan === 'member' } });
+}));
+
+app.post('/api/signup', needDb, h(async (req, res) => {
+  if (!signupLimit(req.ip)) return fail(res, 429, 'Too many new accounts from here. Try again in an hour.');
+  const name = str(req.body.name, 60), email = str(req.body.email, 200).toLowerCase(), pw = typeof req.body.password === 'string' ? req.body.password : '';
+  const role = req.body.role === 'teacher' ? 'teacher' : 'parent';
+  if (!name) return fail(res, 400, 'Please type your name.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, 'Please type a valid email address.');
+  if (pw.length < 8 || pw.length > 200) return fail(res, 400, 'Your password needs at least 8 characters.');
+  const hashed = await A.hash(pw);
+  const id = await db.tx(async q => {
+    const r = await q('insert into accounts (email, name, role, password_hash, last_login_at) values ($1, $2, $3, $4, now()) on conflict (email) do nothing returning id', [email, name, role, hashed]);
+    if (!r.length) return null;
+    await q('insert into workspaces (account_id, doc) values ($1, $2::jsonb)', [r[0].id, JSON.stringify(emptyDoc(name))]);
+    return r[0].id;
+  });
+  if (!id) return fail(res, 409, 'There is already an account with that email. Log in instead.');
+  await startSession(req, res, id, null);
+  res.json({ ok: true, role });
+}));
+
+app.post('/api/login', needDb, h(async (req, res) => {
+  if (!loginLimit(req.ip)) return fail(res, 429, 'Too many tries. Wait ' + LOCK_MIN + ' minutes, then try again.');
+  const email = str(req.body.email, 200).toLowerCase(), pw = typeof req.body.password === 'string' ? req.body.password : '';
+  const a = (await db.q('select id, role, password_hash, locked_until > now() as locked from accounts where email = $1', [email]))[0];
+  if (!a) { await A.dummyVerify(pw); return fail(res, 401, 'That email and password don’t match.'); }
+  if (a.locked) return fail(res, 429, 'Too many tries for this account. Wait ' + LOCK_MIN + ' minutes, then try again.');
+  if (!(await A.verify(pw, a.password_hash))) {
+    await db.q(`update accounts set failed_logins = case when failed_logins + 1 >= $2 then 0 else failed_logins + 1 end,
+      locked_until = case when failed_logins + 1 >= $2 then now() + ($3 || ' minutes')::interval else locked_until end where id = $1`, [a.id, LOGIN_TRIES, String(LOCK_MIN)]);
+    return fail(res, 401, 'That email and password don’t match.');
+  }
+  await db.q('update accounts set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1', [a.id]);
+  await startSession(req, res, a.id, null);
+  res.json({ ok: true, role: a.role });
+}));
+
+app.post('/api/student/login', needDb, h(async (req, res) => {
+  if (!pinLimit(req.ip)) return fail(res, 429, 'Too many tries from this device. Wait ' + LOCK_MIN + ' minutes, or ask your parent or teacher.');
+  const code = str(req.body.code, 12).toUpperCase().replace(/[^A-Z0-9]/g, ''), pin = str(req.body.pin, 8);
+  const nope = 'That code and PIN don’t match. Check them and try again, or ask your parent or teacher.';
+  const s = code ? (await db.q('select account_id, sid, pin_hash, locked_until > now() as locked from students where code = $1', [code]))[0] : null;
+  if (!s) { await A.dummyVerify(pin); return fail(res, 401, nope); }
+  if (s.locked) return fail(res, 429, 'Too many tries for this code. Wait ' + LOCK_MIN + ' minutes, or ask your parent or teacher for a new PIN.');
+  if (!/^\d{4}$/.test(pin) || !(await A.verify(pin, s.pin_hash))) {
+    await db.q(`update students set failed_pins = case when failed_pins + 1 >= $3 then 0 else failed_pins + 1 end,
+      locked_until = case when failed_pins + 1 >= $3 then now() + ($4 || ' minutes')::interval else locked_until end
+      where account_id = $1 and sid = $2`, [s.account_id, s.sid, PIN_TRIES, String(LOCK_MIN)]);
+    return fail(res, 401, nope);
+  }
+  await db.q('update students set failed_pins = 0, locked_until = null where account_id = $1 and sid = $2', [s.account_id, s.sid]);
+  await startSession(req, res, s.account_id, s.sid);
+  res.json({ ok: true });
+}));
+
+app.post('/api/logout', h(async (req, res) => {
+  const t = A.readCookie(req, A.COOKIE);
+  if (t && db) await db.q('delete from sessions where token_hash = $1', [A.tokenHash(t)]);
+  A.setCookie(req, res, '', 0);
+  res.json({ ok: true });
+}));
+
+app.get('/api/state', needDb, h(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const w = await who(req);
+  if (!w) return fail(res, 401, 'Please log in.');
+  res.json(w.sid ? await studentState(db.q, w.accountId, w.sid) : await fullState(db.q, w.accountId));
+}));
+
+/* an adult saves their workspace (when doc is sent) and any students' progress that changed on this device */
+app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
+  const w = req._who, body = req.body || {};
+  const doc = body.doc == null ? null : body.doc;
+  if (doc) { const why = badDoc(doc); if (why) return fail(res, 400, why); }
+  const prog = isObj(body.progress) ? body.progress : {};
+  for (const sid of Object.keys(prog)) { const why = badProgress(prog[sid]); if (why) return fail(res, 400, why); }
+  const out = await db.tx(async q => {
+    const cur = (await q('select doc, version from workspaces where account_id = $1 for update', [w.accountId]))[0];
+    if (doc && Number(body.version) !== cur.version) return { conflict: true };
+    const codes = {}, pins = {};
+    let version = cur.version, saved = cur.doc;
+    if (doc) {
+      saved = cleanDoc(doc);
+      const have = {};
+      (await q('select sid, code from students where account_id = $1', [w.accountId])).forEach(r => { have[r.sid] = r.code; });
+      for (const st of saved.students) {
+        if (have[st.id]) { st.code = have[st.id]; continue; }
+        /* a new student: give them an access code no one else has, and a PIN */
+        const pin = A.newPin(), pinHash = await A.hash(pin);
+        let code = null;
+        for (let i = 0; i < 20 && !code; i++) {
+          const c = A.newCode();
+          const r = await q('insert into students (account_id, sid, code, pin_hash) values ($1, $2, $3, $4) on conflict do nothing returning code', [w.accountId, st.id, c, pinHash]);
+          if (r.length) code = c;
+        }
+        if (!code) throw new Error('Could not make an access code.');
+        st.code = codes[st.id] = code; pins[st.id] = pin;
+      }
+      const keep = saved.students.map(s => s.id), gone = Object.keys(have).filter(sid => keep.indexOf(sid) < 0);
+      if (gone.length) {
+        await q('delete from sessions where account_id = $1 and sid = any($2::text[])', [w.accountId, gone]);
+        await q('delete from students where account_id = $1 and sid = any($2::text[])', [w.accountId, gone]);
+      }
+      version = cur.version + 1;
+      await q('update workspaces set doc = $2::jsonb, version = $3, updated_at = now() where account_id = $1', [w.accountId, JSON.stringify(saved), version]);
+    }
+    const ids = saved.students.map(s => s.id);
+    for (const sid of Object.keys(prog)) {
+      if (ids.indexOf(sid) < 0) continue;
+      await q('update students set progress = $3::jsonb, updated_at = now() where account_id = $1 and sid = $2', [w.accountId, sid, JSON.stringify(prog[sid])]);
+    }
+    return { version, codes, pins };
+  });
+  if (out.conflict) return res.status(409).json(Object.assign({ error: 'Changed on another device.' }, await fullState(db.q, w.accountId)));
+  res.json(out);
+}));
+
+/* a signed-in student saves their own progress, name and character */
+app.put('/api/me', needDb, studentOnly, h(async (req, res) => {
+  const w = req._who, body = req.body || {};
+  if (body.progress != null) { const why = badProgress(body.progress); if (why) return fail(res, 400, why); }
+  const name = body.name == null ? null : str(body.name, 40);
+  if (name === '') return fail(res, 400, 'Please type your name.');
+  if (body.look != null && badLook(body.look)) return fail(res, 400, 'That character can’t be saved.');
+  await db.tx(async q => {
+    if (body.progress != null) await q('update students set progress = $3::jsonb, updated_at = now() where account_id = $1 and sid = $2', [w.accountId, w.sid, JSON.stringify(body.progress)]);
+    if (name != null || body.look != null) {
+      const cur = (await q('select doc, version from workspaces where account_id = $1 for update', [w.accountId]))[0];
+      const me = cur.doc.students.find(s => s.id === w.sid);
+      if (me && ((name != null && me.name !== name) || (body.look != null && JSON.stringify(me.look) !== JSON.stringify(body.look)))) {
+        if (name != null) me.name = name;
+        if (body.look != null) me.look = body.look;
+        await q('update workspaces set doc = $2::jsonb, version = version + 1, updated_at = now() where account_id = $1', [w.accountId, JSON.stringify(cur.doc)]);
+      }
+    }
+  });
+  res.json({ ok: true });
+}));
+
+/* an adult gives a student a new PIN; the old one and any open sign-ins stop working */
+app.post('/api/students/:sid/pin', needDb, adultOnly, h(async (req, res) => {
+  const w = req._who, sid = String(req.params.sid);
+  const pin = A.newPin(), pinHash = await A.hash(pin);
+  const r = await db.q('update students set pin_hash = $3, failed_pins = 0, locked_until = null where account_id = $1 and sid = $2 returning sid', [w.accountId, sid, pinHash]);
+  if (!r.length) return fail(res, 404, 'Still saving this student. Try again in a moment.');
+  await db.q('delete from sessions where account_id = $1 and sid = $2', [w.accountId, sid]);
+  res.json({ pin });
+}));
+
+app.use('/api', (req, res) => fail(res, 404, 'Not found.'));
+
+/* ───────── the app ───────── */
+function indexHtml() {
+  let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  if (db) {
+    /* with a database, the scenarios come from it rather than from the content files */
+    html = html.replace(/\s*<script src="js\/data-faith\.js"><\/script>/, '').replace(/\s*<script src="js\/levels-\d+\.js"><\/script>/g, '')
+      .replace('<script src="audio/voices.js"></script>', '<script src="content.js"></script>\n  <script src="audio/voices.js"></script>');
+  }
+  return html;
+}
+app.get(['/', '/index.html'], (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('html').send(indexHtml());
+});
+app.get('/content.js', h(async (req, res) => {
+  if (!db) return res.status(404).type('js').send('/* no database */');
+  if (!contentJs || Date.now() - contentAt > 60000) { contentJs = await content.script(db); contentAt = Date.now(); }
+  res.setHeader('Cache-Control', 'no-cache');
+  res.type('js').send(contentJs);
+}));
+app.use('/css', express.static(path.join(ROOT, 'css'), { index: false }));
+app.use('/js', express.static(path.join(ROOT, 'js'), { index: false }));
+app.use('/audio', express.static(path.join(ROOT, 'audio'), { index: false, maxAge: '7d' }));
+app.use((req, res) => res.status(404).type('text').send('Not found'));
+
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') return fail(res, 400, 'That request could not be read.');
+  console.error(err);
+  fail(res, 500, 'Something went wrong on the server. Try again.');
+});
+
+async function start() {
+  db = await DB.open();
+  if (db) {
+    await DB.migrate(db);
+    if (!/^(off|false|0)$/i.test(process.env.SEED_SCENARIOS || '')) {
+      const s = await content.seed(db);
+      console.log('Scenarios in the database: ' + s.total + ' (' + s.added + ' added, ' + s.updated + ' updated from the content files)');
+    }
+  }
+  return new Promise(resolve => {
+    const srv = app.listen(PORT, () => { console.log('ChoiceLab is running on port ' + PORT + (db ? ' with a ' + db.kind + ' database' : ' as the demo only (no database)')); resolve(srv); });
+  });
+}
+
+if (require.main === module) start().catch(e => { console.error('ChoiceLab could not start:', e); process.exit(1); });
+
+module.exports = { app, start, getDb: () => db };

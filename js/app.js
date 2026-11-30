@@ -10,6 +10,14 @@
   var CFG = window.CRConfig || {};
   /* Members-only previews: when on, a visitor who is not a paid member can open only the free previews. Off until accounts exist (or ?members=on to look at it). */
   var LOCKED = (!!CFG.membersOnlyPreviews || /[?&]members=on\b/.test(location.search)) && !CFG.paidMember;
+  /* Where saved work lives.
+     static   no ChoiceLab server (the files opened directly, or a server without a database): sample data in this browser
+     demo     on the server, trying the demo: sample data in this browser
+     guest    on the server, signed out
+     adult    a parent or teacher account: everything is saved to the server
+     student  a student signed in with their access code and PIN: their own progress is saved to the server */
+  var MODE = 'static', WHO = null, HAS_DB = false;
+  function live() { return MODE === 'adult' || MODE === 'student'; }
   function canPreview(id) { return !LOCKED || D.featured.indexOf(id) >= 0; }
   var CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L, so a code is easy to read out and type
   function rnd(n) {
@@ -103,11 +111,14 @@
       s.assigned[sid] = s.assigned[sid].map(function (a) { return typeof a === 'string' ? { id: a, by: 'parent' } : a; });
     });
     if (!s.family) s.family = s.students.map(function (x) { return x.id; });
-    if (!s.groups || !s.teacher) addSchool(s);
+    if (!live() && (!s.groups || !s.teacher)) addSchool(s);
+    if (!s.groups) s.groups = [];
+    if (!s.teacher) s.teacher = { name: '', role: 'Teacher' };
     s.groups.forEach(function (g) { g.optional = g.optional || []; });
     /* every student has a character they can edit; older profiles start from their preset picture */
     s.students.forEach(function (x) { if (!x.look) x.look = A.preset(x.avatar || 0); });
-    s.students.forEach(function (x) { if (!x.code) x.code = newCode(s); if (!/^\d{4}$/.test(x.pin || '')) x.pin = newPin(); });
+    /* on the server, access codes and PINs are made and kept by the server */
+    if (!live()) s.students.forEach(function (x) { if (!x.code) x.code = newCode(s); if (!/^\d{4}$/.test(x.pin || '')) x.pin = newPin(); });
     s.students.forEach(function (x) { if (!D.levels.some(function (l) { return l.id === x.level; })) x.level = levelFromGrade(x.grade); });
     return s;
   }
@@ -116,9 +127,180 @@
     try { var raw = localStorage.getItem(KEY); if (raw) { var s = JSON.parse(raw); if (s && s.v === 1 && s.students) return migrate(s); } } catch (e) { /* storage unavailable */ }
     return migrate(seed());
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep running in memory */ } }
-  state = load();
-  save(); // keeps freshly made access codes and PINs the same on the next visit
+  function save() {
+    if (live()) { queueSync(); return; }
+    if (MODE === 'guest') return;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep running in memory */ }
+  }
+  function emptyState() {
+    return { v: 1, active: null, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], teacher: { name: '', role: 'Teacher' }, progress: {}, assigned: {} };
+  }
+
+  /* ───────── accounts: talking to the ChoiceLab server ───────── */
+  var DEMO_KEY = 'choiceLab.demo';
+  var sync = { version: 0, doc: '', prog: {}, me: '', busy: false, again: false, timer: 0, tries: 0, noteTimer: 0 };
+  var freshPins = {};        // PINs the server just made, shown to the adult until they close ChoiceLab
+  function api(method, url, body, keep) {
+    var o = { method: method, credentials: 'same-origin', headers: { 'X-ChoiceLab': '1' } };
+    if (body !== undefined) {
+      o.headers['Content-Type'] = 'application/json';
+      o.body = JSON.stringify(body);
+      if (keep && o.body.length < 60000) o.keepalive = true;
+    }
+    return fetch(url, o).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { j = j || {}; j.status = r.status; return j; });
+    });
+  }
+  function activeKey() { return 'choiceLab.active.' + ((WHO && WHO.email) || ''); }
+  /* what an adult's save sends: everything except progress (saved per student) and who is practicing on this device */
+  function docOf(s) {
+    var d = {};
+    Object.keys(s).forEach(function (k) { if (k !== 'progress' && k !== 'active') d[k] = s[k]; });
+    d.students = s.students.map(function (x) { var y = Object.assign({}, x); delete y.pin; return y; });
+    return d;
+  }
+  function meOf() { var me = activeStudent(); return me ? { progress: state.progress[me.id] || {}, name: me.name, look: me.look } : null; }
+  function fromServer(j) {
+    var s = j.doc || {};
+    s.v = 1; s.progress = j.progress || {}; s.active = null;
+    ['students', 'family', 'groups'].forEach(function (k) { if (!Array.isArray(s[k])) s[k] = []; });
+    if (!s.assigned) s.assigned = {};
+    if (!s.teacher) s.teacher = { name: '', role: 'Teacher' };
+    s.nextId = s.nextId || 1; s.nextGroup = s.nextGroup || 1;
+    s.students.forEach(function (x) { var m = /^s(\d+)$/.exec(x.id); if (m && Number(m[1]) >= s.nextId) s.nextId = Number(m[1]) + 1; });
+    s.groups.forEach(function (g) { var m = /^g(\d+)$/.exec(g.id); if (m && Number(m[1]) >= s.nextGroup) s.nextGroup = Number(m[1]) + 1; });
+    migrate(s);
+    if (MODE === 'student') s.active = WHO.sid;
+    else { try { var a = localStorage.getItem(activeKey()); if (a && s.students.some(function (x) { return x.id === a; })) s.active = a; } catch (e) { /* no storage */ } }
+    sync.version = j.version || 0;
+    sync.doc = JSON.stringify(docOf(s));
+    sync.prog = {};
+    Object.keys(s.progress).forEach(function (sid) { sync.prog[sid] = JSON.stringify(s.progress[sid] || {}); });
+    return s;
+  }
+  function queueSync() {
+    clearTimeout(sync.timer);
+    syncNote('saving');
+    sync.timer = setTimeout(function () { flush(); }, 400);
+  }
+  /* send what changed; keep is for the last save as the page closes */
+  function flush(keep) {
+    clearTimeout(sync.timer); sync.timer = 0;
+    if (!live() || !state) return;
+    if (sync.busy) { sync.again = true; return; }
+    var req;
+    if (MODE === 'student') {
+      var me = meOf(), mj = JSON.stringify(me);
+      if (!me || mj === sync.me) { syncNote('saved'); return; }
+      req = api('PUT', '/api/me', me, keep).then(function (j) { if (j.status !== 200) return j; sync.me = mj; return true; });
+    } else {
+      try { localStorage.setItem(activeKey(), state.active || ''); } catch (e) { /* no storage */ }
+      var dj = JSON.stringify(docOf(state)), prog = {}, sent = {}, docChanged = dj !== sync.doc;
+      Object.keys(state.progress).forEach(function (sid) {
+        var pj = JSON.stringify(state.progress[sid] || {});
+        if (pj !== sync.prog[sid]) { prog[sid] = state.progress[sid]; sent[sid] = pj; }
+      });
+      if (!docChanged && !Object.keys(sent).length) { syncNote('saved'); return; }
+      req = api('PUT', '/api/state', { version: sync.version, doc: docChanged ? JSON.parse(dj) : null, progress: prog }, keep).then(function (j) {
+        if (j.status === 409) { conflict(j); return true; }
+        if (j.status !== 200) return j;
+        sync.version = j.version;
+        Object.keys(sent).forEach(function (sid) { sync.prog[sid] = sent[sid]; });
+        var codes = j.codes || {}, news = Object.keys(codes);
+        news.forEach(function (sid) { var st = student(sid); if (st) st.code = codes[sid]; });
+        Object.keys(j.pins || {}).forEach(function (sid) { freshPins[sid] = j.pins[sid]; });
+        if (docChanged) {
+          var d = JSON.parse(dj);
+          d.students.forEach(function (x) { if (codes[x.id]) x.code = codes[x.id]; });
+          sync.doc = JSON.stringify(d);
+        }
+        /* a student was just added: show their new access code and PIN on the page the adult is on */
+        if (news.length && !play) {
+          var r = route(), on = news.filter(function (sid) { return sid === r.a || sid === r.b; })[0];
+          if (on) { showPin = on; folds.access = true; }
+          render(true);
+        }
+        return true;
+      });
+    }
+    sync.busy = true;
+    req.then(function (res) {
+      sync.busy = false;
+      if (res === true) { sync.tries = 0; syncNote('saved'); } else problem(res);
+      if (sync.again) { sync.again = false; flush(); }
+    }, function () { sync.busy = false; problem(null); });
+  }
+  function problem(j) {
+    if (j && j.status === 401) { syncNote('out'); return; }
+    if (j && j.status >= 400 && j.status < 500) { syncNote('error', j.error); return; }
+    sync.tries++;
+    syncNote('offline');
+    clearTimeout(sync.timer);
+    sync.timer = setTimeout(function () { flush(); }, Math.min(30000, 2000 * sync.tries));
+  }
+  /* someone saved this account from another device first: take their version */
+  function conflict(j) {
+    state = fromServer(j);
+    render(true);
+    syncNote('reloaded');
+  }
+  function syncNote(kind, msg) {
+    var el = document.getElementById('syncNote');
+    if (!el) return;
+    clearTimeout(sync.noteTimer);
+    var t = { saving: 'Saving…', saved: 'Saved', offline: 'Not saved yet. Trying again…', out: 'You’ve been signed out. Log in again to keep saving.',
+      reloaded: 'Updated with changes from another device. Check your last change.', error: msg || 'That couldn’t be saved.' }[kind] || '';
+    el.textContent = t;
+    el.className = 'sync-note' + (kind === 'saved' || kind === 'saving' ? '' : ' is-warn');
+    if (kind === 'saved') sync.noteTimer = setTimeout(function () { el.textContent = ''; }, 2500);
+  }
+  function leave(hash) { location.href = location.pathname + location.search + hash; location.reload(); }
+  function logout() {
+    if (live()) flush(true);
+    api('POST', '/api/logout', {}).then(function () { leave('#/'); }, function () { leave('#/'); });
+  }
+  function enterDemo() { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ } leave('#/'); }
+  function exitDemo() { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
+  function formBusy(f, on, msgId, msg) {
+    var b = f.querySelector('button[type=submit]'); if (b) b.disabled = on;
+    var m = document.getElementById(msgId); if (m) m.textContent = msg || '';
+  }
+  function studentLogin(f) {
+    var code = f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin = f.elements.pin.value.trim();
+    formBusy(f, true, 'signInMsg', '');
+    api('POST', '/api/student/login', { code: code, pin: pin }).then(function (j) {
+      if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/student'); return; }
+      formBusy(f, false, 'signInMsg', j.error || 'That didn’t work. Try again.');
+      f.elements.pin.value = ''; f.elements.pin.focus();
+    }, function () { formBusy(f, false, 'signInMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+  }
+  function adultLogin(f) {
+    var up = f.id === 'signupForm', el = f.elements, role = up ? (f.querySelector('input[name=role]:checked') || {}).value : '';
+    var body = { email: el.email.value.trim(), password: el.password.value };
+    if (up) { body.name = el.name.value.trim(); body.role = role || 'parent'; }
+    formBusy(f, true, 'acctMsg', '');
+    api('POST', up ? '/api/signup' : '/api/login', body).then(function (j) {
+      if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave(j.role === 'teacher' ? '#/teacher' : '#/parent'); return; }
+      formBusy(f, false, 'acctMsg', j.error || 'That didn’t work. Try again.');
+    }, function () { formBusy(f, false, 'acctMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+  }
+  /* the account corner of the header, the demo bar and the footer line */
+  function paintAccount() {
+    document.body.setAttribute('data-mode', MODE);
+    var el = document.getElementById('acct'), bar = document.getElementById('modeBar'), foot = document.getElementById('footNote');
+    var note = '<span id="syncNote" class="sync-note" role="status" aria-live="polite"></span>';
+    if (el) el.innerHTML = note + (MODE === 'adult' ? '<span class="acct-who" title="' + esc(WHO.email) + '">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Log out</button>'
+      : MODE === 'student' ? '<span class="acct-who">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Sign out</button>'
+      : MODE === 'guest' ? '<a class="btn small ghost" href="#/login">Log in</a>'
+      : MODE === 'demo' ? '<span class="acct-demo">Demo</span>' : '');
+    if (bar) {
+      bar.hidden = MODE !== 'demo';
+      bar.innerHTML = MODE === 'demo' ? '<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
+    }
+    if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLab account.'
+      : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
+      : 'ChoiceLab ' + (MODE === 'demo' ? 'demo' : 'prototype') + '. Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
+  }
 
   /* ───────── helpers ───────── */
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -162,7 +344,9 @@
   }
   function newStudent(name, level, voice) {
     var id = 's' + (state.nextId++);
-    state.students.push({ id: id, name: name, level: level || 'middle', voice: voice || '', look: A.preset(state.students.length + 1), joined: new Date().toISOString(), code: newCode(state), pin: newPin() });
+    var st = { id: id, name: name, level: level || 'middle', voice: voice || '', look: A.preset(state.students.length + 1), joined: new Date().toISOString() };
+    if (!live()) { st.code = newCode(state); st.pin = newPin(); } /* on the server, the server makes them */
+    state.students.push(st);
     return id;
   }
   function dropGroupAssign(sid, gid, id) {
@@ -234,10 +418,27 @@
      Uses the voices already on the device. It picks the most natural-sounding English voice it
      can find (the "Natural" voices in Edge, Google voices in Chrome, enhanced voices on Apple
      devices) unless a parent or teacher chose one for the student. It reads sentence by
-     sentence so the pauses sound right, and lights up each word on the page as it is read. */
+     sentence so the pauses sound right, and lights up each word on the page as it is read.
+     Recorded voices (audio/voices.js, made with tools/record-voice.js) play a sound file for each
+     sentence instead, and sound the same on every device. A sentence without a recording, such
+     as the student's own reflection, is read by the device's voice. */
+  var REC = window.CRAudio || { voices: [], clips: {} };
+  /* the name of a sentence's sound file: two 32-bit FNV-1a hashes of the sentence */
+  function lineKey(t) {
+    t = String(t).replace(/\s+/g, ' ').trim();
+    var a = 0x811c9dc5, b = 0x050c5d1f;
+    for (var i = 0; i < t.length; i++) {
+      var c = t.charCodeAt(i);
+      a = Math.imul(a ^ c, 0x01000193) >>> 0;
+      b = Math.imul(b ^ c, 0x01000193) >>> 0;
+      b = (b ^ (b >>> 13)) >>> 0;
+    }
+    return ('0000000' + a.toString(16)).slice(-8) + ('0000000' + b.toString(16)).slice(-8);
+  }
+  var VOICE_TEST = ['Hi! This is the voice that will read each practice aloud.', 'Listen for how natural it sounds.'];
   var voiceName = '';        // the voice an adult chose for the student on this page ('' = best on this device)
   var Voice = {
-    key: null, now: null, timers: [], bnd: {},
+    key: null, now: null, timers: [], bnd: {}, audio: null, raf: 0, loading: {},
     ok: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
     list: function () {
       if (!this.ok) return [];
@@ -272,7 +473,34 @@
       if (el) el.classList.add('is-now');
     },
     clearTimers: function () { this.timers.forEach(function (t) { clearTimeout(t); }); this.timers = []; },
-    stop: function () { if (this.ok) window.speechSynthesis.cancel(); this.clearTimers(); this.mark(null); this.key = null; this.paint(); },
+    stop: function () {
+      if (this.ok) window.speechSynthesis.cancel();
+      if (this.audio) { this.audio.onended = this.audio.onerror = null; try { this.audio.pause(); } catch (e) { /* nothing playing */ } }
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0; this.clearTimers(); this.mark(null); this.key = null; this.paint();
+    },
+    /* recorded voices that are ready to play */
+    recVoices: function () { return (REC.voices || []).filter(function (v) { return v && v.id && v.ready; }); },
+    /* the recorded voice to use for a choice: 'rec:<id>', or '' (best) when a recorded voice exists */
+    recFor: function (name) {
+      var vs = this.recVoices();
+      if (!vs.length) return null;
+      if (name == null) name = voiceName;
+      if (/^rec:/.test(name)) { var id = name.slice(4); return (vs.filter(function (v) { return v.id === id; })[0] || vs[0]).id; }
+      return name ? null : vs[0].id;
+    },
+    /* load a recorded voice's list of sentences (once) */
+    need: function (id, cb) {
+      if (!id) { if (cb) cb(); return; }
+      if (REC.clips && REC.clips[id]) { if (cb) cb(); return; }
+      var w = this.loading[id];
+      if (w) { if (cb) w.push(cb); return; }
+      w = this.loading[id] = cb ? [cb] : [];
+      var sc = document.createElement('script'), self = this;
+      sc.src = 'audio/' + encodeURIComponent(id) + '/clips.js';
+      sc.onload = sc.onerror = function () { if (!REC.clips) REC.clips = {}; if (!REC.clips[id]) REC.clips[id] = {}; self.loading[id] = null; w.forEach(function (f) { f(); }); };
+      document.head.appendChild(sc);
+    },
     /* speech engines stumble on quote marks and separators, so read the words without them */
     clean: function (t) { return String(t).replace(/[“”"]/g, '').replace(/\s*·\s*/g, ', ').replace(/\s*[—–]\s*/g, ', ').replace(/…/g, '.'); },
     /* wrap each word of an element in its own span (once), so it can light up while it is read */
@@ -293,13 +521,10 @@
       });
       return (el.__w = out);
     },
-    /* items: text to say, or elements on the page to read and follow word by word */
-    toggle: function (key, items, opts) {
-      if (!this.ok) { this.paint('Read-aloud isn’t available in this browser.'); return; }
-      if (this.key === key) { this.stop(); return; }
-      this.stop();
-      this.key = key;
-      var self = this, v = this.best(opts && opts.voice), vn = v ? v.name : '', natural = v && this.score(v) >= 40, rate = natural ? 0.97 : 0.9, list = [];
+    /* items: text to say, or elements on the page to read and follow word by word.
+       Returns the sentences to read; a sentence from the page lists its words so they can light up. */
+    segments: function (items) {
+      var self = this, list = [];
       (items || []).forEach(function (it) {
         if (!it) return;
         if (typeof it === 'string') {
@@ -318,42 +543,98 @@
           if (/[.!?][’')]*$/.test(w)) cur = null;
         });
       });
+      return list;
+    },
+    toggle: function (key, items, opts) {
+      var self = this, rid = this.recFor(opts && opts.voice != null ? opts.voice : null);
+      if (!this.ok && !rid) { this.paint('Read-aloud isn’t available in this browser.'); return; }
+      if (this.key === key) { this.stop(); return; }
+      this.stop();
+      this.key = key;
+      var list = this.segments(items);
       if (!list.length) { this.key = null; this.paint(); return; }
-      list.forEach(function (seg, i) {
-        var u = new SpeechSynthesisUtterance(seg.text);
-        if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
-        u.rate = rate; u.pitch = 1;
-        u.onstart = function () {
-          if (self.key !== key) return;
-          self.clearTimers();
-          if (!seg.words) { self.mark(null); return; }
-          if (self.bnd[vn]) return;
-          /* until this voice shows that it reports each word, follow along at a reading pace */
-          var t = 0;
-          seg.words.forEach(function (w) {
-            self.timers.push(setTimeout(function () { if (self.key === key) self.mark(w.el); }, t));
-            t += (w.len * 58 + 95 + (/[,;:]$/.test(seg.text.substr(w.at, w.len)) ? 190 : 0)) / rate;
-          });
-        };
-        if (seg.words) u.onboundary = function (ev) {
-          if (self.key !== key || (ev.name && ev.name !== 'word')) return;
-          if (!self.bnd[vn]) { self.bnd[vn] = true; self.clearTimers(); }
-          var hit = null;
-          for (var j = 0; j < seg.words.length; j++) { if (seg.words[j].at <= ev.charIndex) hit = seg.words[j]; else break; }
-          if (hit) self.mark(hit.el);
-        };
-        u.onend = function () {
-          if (self.key !== key || i < list.length - 1) return;
-          self.clearTimers(); self.mark(null); self.key = null; self.paint();
-        };
-        u.onerror = function (ev) {
-          if (ev.error === 'canceled' || ev.error === 'interrupted' || self.key !== key) return;
-          self.clearTimers(); self.mark(null); self.key = null;
-          self.paint('Your browser couldn’t find a voice. Check its text-to-speech settings.');
-        };
-        window.speechSynthesis.speak(u);
-      });
+      if (rid) {
+        /* the recording plays on one audio element, started inside the tap so phones allow it */
+        if (!this.audio) this.audio = new Audio();
+        if (REC.clips && REC.clips[rid]) this.playRec(key, list, rid, opts);
+        else this.need(rid, function () { if (self.key === key) self.playRec(key, list, rid, opts); });
+        this.paint();
+        return;
+      }
+      var v = this.best(opts && opts.voice), rate = this.rateFor(v);
+      list.forEach(function (seg, i) { self.utter(key, seg, v, rate, i === list.length - 1 ? function () { self.done(key); } : null); });
       this.paint();
+    },
+    rateFor: function (v) { return v && this.score(v) >= 40 ? 0.97 : 0.9; },
+    done: function (key) { if (this.key !== key) return; this.clearTimers(); this.mark(null); this.key = null; this.paint(); },
+    /* say one sentence with a voice on this device; then() runs when it ends */
+    utter: function (key, seg, v, rate, then) {
+      var self = this, vn = v ? v.name : '', u = new SpeechSynthesisUtterance(seg.text);
+      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+      u.rate = rate; u.pitch = 1;
+      u.onstart = function () {
+        if (self.key !== key) return;
+        self.clearTimers();
+        if (!seg.words) { self.mark(null); return; }
+        if (self.bnd[vn]) return;
+        /* until this voice shows that it reports each word, follow along at a reading pace */
+        var t = 0;
+        seg.words.forEach(function (w) {
+          self.timers.push(setTimeout(function () { if (self.key === key) self.mark(w.el); }, t));
+          t += (w.len * 58 + 95 + (/[,;:]$/.test(seg.text.substr(w.at, w.len)) ? 190 : 0)) / rate;
+        });
+      };
+      if (seg.words) u.onboundary = function (ev) {
+        if (self.key !== key || (ev.name && ev.name !== 'word')) return;
+        if (!self.bnd[vn]) { self.bnd[vn] = true; self.clearTimers(); }
+        var hit = null;
+        for (var j = 0; j < seg.words.length; j++) { if (seg.words[j].at <= ev.charIndex) hit = seg.words[j]; else break; }
+        if (hit) self.mark(hit.el);
+      };
+      u.onend = function () { if (self.key === key && then) then(); };
+      u.onerror = function (ev) {
+        if (ev.error === 'canceled' || ev.error === 'interrupted' || self.key !== key) return;
+        if (then && then.keepGoing) { then(); return; }
+        self.clearTimers(); self.mark(null); self.key = null;
+        self.paint('Your browser couldn’t find a voice. Check its text-to-speech settings.');
+      };
+      window.speechSynthesis.speak(u);
+    },
+    /* play the recorded sentences one after another, lighting up each word at its time in the recording */
+    playRec: function (key, list, rid, opts) {
+      var self = this, clips = REC.clips[rid] || {}, a = this.audio, i = -1, dv = null, rate = 0.9;
+      if (this.ok) { dv = this.best(opts && opts.voice != null ? opts.voice : voiceName); rate = this.rateFor(dv); }
+      function next() {
+        if (self.key !== key) return;
+        if (self.raf) cancelAnimationFrame(self.raf);
+        self.raf = 0; self.clearTimers(); self.mark(null);
+        i++;
+        if (i >= list.length) { self.done(key); return; }
+        var seg = list[i], k = lineKey(seg.text), at = clips[k];
+        if (!at) { device(seg); return; }
+        a.onended = next;
+        a.onerror = function () { if (self.key === key) { a.onended = a.onerror = null; device(seg); } };
+        a.src = 'audio/' + encodeURIComponent(rid) + '/' + k + '.mp3';
+        var pr = a.play();
+        if (pr && pr.catch) pr.catch(function (e) { if (self.key === key && !(e && e.name === 'AbortError')) { a.onended = a.onerror = null; device(seg); } });
+        if (seg.words) {
+          var tick = function () {
+            if (self.key !== key) return;
+            var t = a.currentTime * 1000, hit = null;
+            for (var j = 0; j < seg.words.length && j < at.length; j++) { if (at[j] <= t + 40) hit = seg.words[j]; else break; }
+            if (hit && hit.el !== self.now) self.mark(hit.el);
+            self.raf = requestAnimationFrame(tick);
+          };
+          self.raf = requestAnimationFrame(tick);
+        }
+      }
+      /* a sentence with no recording (for example what the student wrote) uses the device's voice */
+      function device(seg) {
+        if (!self.ok) { next(); return; }
+        next.keepGoing = true;
+        self.utter(key, seg, dv, rate, next);
+      }
+      next();
     },
     paint: function (msg) {
       var self = this;
@@ -367,6 +648,7 @@
       if (st) st.textContent = msg || '';
     },
     tip: function (name) {
+      if (this.recFor(name || '')) return 'A recorded voice: it sounds the same on every device. Anything typed in, like the student’s own reflection, is read by the device’s voice.';
       if (!this.ok) return 'Read-aloud isn’t available in this browser.';
       var v = this.best(name || '');
       if (!v) return '';
@@ -374,11 +656,18 @@
         : 'This device only has basic voices. For a natural voice, open ChoiceLab in Microsoft Edge or Google Chrome, or download an “Enhanced” voice in your iPhone, iPad or Mac settings (Accessibility → Spoken Content → Voices).';
     },
     options: function (cur) {
-      var self = this, vs = this.sorted();
-      return '<option value="">Best voice on this device' + (vs.length ? ' (' + esc(self.nice(vs[0])) + ')' : '') + '</option>' +
-        vs.map(function (v) { return '<option value="' + esc(v.name) + '"' + (cur === v.name ? ' selected' : '') + '>' + esc(self.nice(v)) + (self.score(v) >= 40 ? ' · natural' : '') + '</option>'; }).join('');
+      var self = this, vs = this.sorted(), rv = this.recVoices();
+      var dev = vs.map(function (v) { return '<option value="' + esc(v.name) + '"' + (cur === v.name ? ' selected' : '') + '>' + esc(self.nice(v)) + (self.score(v) >= 40 ? ' · natural' : '') + '</option>'; }).join('');
+      if (!rv.length) return '<option value="">Best voice on this device' + (vs.length ? ' (' + esc(self.nice(vs[0])) + ')' : '') + '</option>' + dev;
+      return '<option value="">Recommended: ' + esc(rv[0].name) + ' (recorded)</option>' +
+        '<optgroup label="Recorded voices (the same on every device)">' + rv.map(function (v) {
+          return '<option value="rec:' + esc(v.id) + '"' + (cur === 'rec:' + v.id ? ' selected' : '') + '>' + esc(v.name) + (v.about ? ' · ' + esc(v.about) : '') + '</option>';
+        }).join('') + '</optgroup>' +
+        (dev ? '<optgroup label="Voices on this device">' + dev + '</optgroup>' : '');
     },
     label: function (name) {
+      var rid = this.recFor(name || '');
+      if (rid) return this.recVoices().filter(function (x) { return x.id === rid; })[0].name + ' (recorded)';
       var v = name && this.list().filter(function (x) { return x.name === name; })[0];
       return v ? this.nice(v) : name ? 'best on this device (the chosen voice isn’t on this device)' : 'best on this device';
     }
@@ -432,10 +721,16 @@
 
   function render(keepScroll) {
     Voice.stop();
+    if (!state) return; /* still starting */
     var r = route(), html, nav = 'home', here = location.hash || '#/';
+    if (r.name === 'demo') { if (HAS_DB && !live()) enterDemo(); else location.replace('#/'); return; }
+    if ((r.name === 'login' || r.name === 'signup') && !HAS_DB) { location.replace('#/'); return; }
+    if (MODE === 'student' && (r.name === 'parent' || r.name === 'teacher' || r.name === 'login' || r.name === 'signup')) { location.replace('#/student'); return; }
+    if (MODE === 'adult' && (r.name === 'login' || r.name === 'signup')) { location.replace(WHO.role === 'teacher' ? '#/teacher' : '#/parent'); return; }
+    if (MODE === 'guest' && (r.name === 'practice' || r.name === 'done')) { location.replace('#/student'); return; }
     if (r.name === 'join') {
       /* a student's own sign-in link: carry the code to the sign-in page, where they still type their PIN */
-      if (ACCESS) {
+      if (ACCESS || MODE === 'guest') {
         joinCode = String(r.a || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
         var cur = activeStudent();
         if (cur && cur.code !== joinCode) { state.active = null; save(); }
@@ -457,7 +752,12 @@
     if (r.name === 'home') previewLevel = 'middle';
     D.setLevel(r.name === 'preview' || r.name === 'library' ? previewLevel : forSt ? levelOf(forSt) : 'middle');
     voiceName = forSt && !adultPage ? (forSt.voice || state.voice || '') : '';
-    if (r.name === 'student') { nav = 'student'; lookNow = lookOf(activeStudent()); html = r.a === 'profile' ? viewProfileEdit() : viewStudent(); }
+    if (adultPage) Voice.recVoices().forEach(function (v) { Voice.need(v.id); }); else Voice.need(Voice.recFor());
+    if (r.name === 'login' || r.name === 'signup' || (MODE === 'guest' && (r.name === 'parent' || r.name === 'teacher'))) {
+      nav = r.name === 'parent' || r.name === 'teacher' ? r.name : lastRole;
+      html = viewAccount(r.name === 'signup' ? 'signup' : 'login', r.name === 'parent' || r.name === 'teacher' ? r.name : lastRole);
+    }
+    else if (r.name === 'student') { nav = 'student'; lookNow = lookOf(activeStudent()); html = r.a === 'profile' ? viewProfileEdit() : viewStudent(); }
     else if (r.name === 'practice') { nav = 'student'; lookNow = lookOf(activeStudent()); html = viewPlay(r.a, 'practice'); }
     else if (r.name === 'preview') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewPlay(r.a, 'preview'); }
     else if (r.name === 'done') { nav = 'student'; lookNow = lookOf(activeStudent()); html = viewDone(); }
@@ -476,6 +776,7 @@
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     document.body.setAttribute('data-view', r.name);
+    document.body.setAttribute('data-mode', MODE);
     if (!keepScroll) window.scrollTo(0, 0);
     if (pendingAssign) {
       pendingAssign = false;
@@ -506,7 +807,8 @@
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For students and the adults who support them</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
           '<p class="lede">ChoiceLab helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
-          '<div class="actions"><a class="btn primary" href="#/student">I’m a student</a><a class="btn ghost" href="#/parent">I’m a parent</a><a class="btn ghost" href="#/teacher">I’m a teacher</a></div></div>' +
+          '<div class="actions"><a class="btn primary" href="#/student">I’m a student</a><a class="btn ghost" href="#/parent">I’m a parent</a><a class="btn ghost" href="#/teacher">I’m a teacher</a>' +
+            (MODE === 'guest' ? '<a class="btn quiet" href="#/demo">Try the demo</a>' : '') + '</div></div>' +
         '<div class="hero-stage"><div class="stage-bg">' + rings('live', 9) + '</div><aside class="hero-demo" aria-label="Sample practice">' +
           '<div class="demo-head">' + art(f.id, 'art-card') + '<div>' + chip(f.topic) + '<h2>' + esc(f.title) + '</h2><p class="place">' + ICON.pin + esc(f.place) + '</p></div></div>' +
           '<p class="demo-ask">' + esc(f.ask) + '</p>' +
@@ -637,6 +939,7 @@
         '<p id="signInMsg" class="voice-status" role="alert"></p>' +
         '<button class="btn primary big block" type="submit">Open my practice ' + ICON.arrow + '</button></form>' +
       '<p class="hint">No code yet, or forgot your PIN? Ask your parent or teacher. They can give you a new PIN.</p>' +
+      (MODE === 'guest' ? '<p class="hint">Just looking? <a href="#/demo">Try the demo</a> with sample students.</p>' : '') +
     '</section></div>';
   }
   function scenarioRow(st, s) {
@@ -651,7 +954,7 @@
   }
   function viewStudent() {
     var st = activeStudent();
-    if (!st) return ACCESS ? viewStudentSignIn() : viewStudentPicker();
+    if (!st) return MODE === 'guest' || (ACCESS && !live()) ? viewStudentSignIn() : viewStudentPicker();
     var done = doneList(st.id), w = waiting(st.id), o = optional(st.id), total = scopeCount(st.id), going = openOne(st.id), nextId = going || w[0] || o[0];
     var nxOpt = nextId && o.indexOf(nextId) >= 0;
     var pct = total ? Math.round(done.length / total * 100) : 0;
@@ -665,7 +968,7 @@
       '<section class="me">' + ringAvatar(st, 'xl', pct, done.length + ' of ' + total + ' practices done') +
         '<div class="me-main"><p class="eyebrow">' + gradeText(st) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
-        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (ACCESS ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
+        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
       '</section>' + up +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
@@ -1072,7 +1375,7 @@
           '<p class="profile-meta">' + gradeText(st) + ' · Practicing since ' + new Date(st.joined).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + lastPracticed(sid) + ' · ' + credits(sid) + ' Courage Credits</p>' +
           '<p class="profile-note">' + fn + ' sees only the practices assigned or offered here, with the same name and character.</p>' +
           '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button>' +
-            (ACCESS ? '' : '<button type="button" class="btn ghost" data-act="open-as" data-sid="' + sid + '">Open ' + fn + '’s practice ' + ICON.arrow + '</button>') + '</div></div></section>' +
+            (ACCESS && MODE !== 'adult' ? '' : '<button type="button" class="btn ghost" data-act="open-as" data-sid="' + sid + '">Open ' + fn + '’s practice ' + ICON.arrow + '</button>') + '</div></div></section>' +
       '<section class="stats">' +
         '<div class="stat lead"><strong>' + done.length + '<small>/' + total + '</small></strong><span>Practices completed</span><span class="donut" style="--p:' + pct + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + w.length + '</strong><span>Assigned and waiting' + (startedN ? ' · ' + startedN + ' started' : '') + (opts.length ? ' · ' + opts.length + ' optional' : '') + '</span></div>' +
@@ -1094,12 +1397,55 @@
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
         voiceField('setVoice', st.voice, ' data-sid="' + sid + '"') +
         '<p class="hint">' + fn + ' can’t change the grade level or the voice.</p>') +
-      (ACCESS ? fold('access', 'Student sign-in', fn + ' opens only their own profile with this access code and a 4-digit PIN. No email address needed.',
+      (ACCESS || MODE === 'adult' ? accessFold(st, fn) : '') +
+    '</div>';
+  }
+
+  /* how a student signs in: their access code and PIN */
+  function accessFold(st, fn) {
+    var sid = st.id, link = location.href.split('#')[0] + '#/join/' + st.code;
+    if (MODE !== 'adult') {
+      return fold('access', 'Student sign-in', fn + ' opens only their own profile with this access code and a 4-digit PIN. No email address needed.',
         '<dl class="access"><div><dt>Access code</dt><dd>' + esc(st.code) + '</dd></div><div><dt>PIN</dt><dd>' + (showPin === sid ? esc(st.pin) : '••••') + '</dd></div></dl>' +
         '<div class="actions"><button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + (showPin === sid) + '">' + (showPin === sid ? 'Hide PIN' : 'Show PIN') + '</button>' +
           '<button type="button" class="btn small ghost" data-act="pin-reset" data-sid="' + sid + '">Reset PIN</button></div>' +
-        '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(location.href.split('#')[0] + '#/join/' + st.code) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN. A printable QR code of this link is planned.</p>') : '') +
-    '</div>';
+        '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(link) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN.</p>');
+    }
+    /* on the server a PIN is kept scrambled: an adult sees it only right after it is made */
+    var p = freshPins[sid], shown = !!p && showPin === sid;
+    return fold('access', 'Student sign-in', fn + ' signs in on any device with this access code and a 4-digit PIN. No email address needed.',
+      '<dl class="access"><div><dt>Access code</dt><dd>' + (st.code ? esc(st.code) : 'Saving…') + '</dd></div><div><dt>PIN</dt><dd>' + (p ? (shown ? esc(p) : '••••') : 'Hidden') + '</dd></div></dl>' +
+      '<div class="actions">' + (p ? '<button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + shown + '">' + (shown ? 'Hide PIN' : 'Show PIN') + '</button>' : '') +
+        '<button type="button" class="btn small ghost" data-act="pin-reset" data-sid="' + sid + '">' + (p ? 'Reset PIN' : 'Make a new PIN') + '</button></div>' +
+      '<p class="hint">' + (p ? 'Write this PIN down and give it to ' + fn + '. For safety, ChoiceLab keeps PINs scrambled, so once you close ChoiceLab it can’t show this one again. You can always make a new one.'
+        : 'For safety, ChoiceLab keeps PINs scrambled and can’t show an old one. Make a new PIN to see it; the old one stops working.') + '</p>' +
+      (st.code ? '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(link) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN.</p>' : ''),
+      !!p);
+  }
+  /* parents and teachers: log in or create an account */
+  function viewAccount(kind, role) {
+    var up = kind === 'signup', who = role === 'teacher' ? 'teacher' : role === 'parent' ? 'parent' : '';
+    var help = CFG.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(CFG.contactEmail) ? ' <a href="mailto:' + esc(CFG.contactEmail) + '">Email ChoiceLab</a> and we’ll reset it.' : ' Contact ChoiceLab and we’ll reset it.';
+    return '<div class="page narrow"><section class="panel center signin acct-page">' +
+      '<p class="eyebrow">' + (who === 'teacher' ? 'Teachers' : who === 'parent' ? 'Parents' : 'Parents and teachers') + '</p>' +
+      '<h1>' + (up ? 'Create your account' : 'Log in') + '</h1>' +
+      '<p class="lede">' + (up ? 'Add your students, assign practice and follow their progress from any device. Students sign in with an access code and PIN you give them. They don’t need an email address.'
+        : 'Log in to see your students and classes, on any device.') + '</p>' +
+      '<form id="' + (up ? 'signupForm' : 'loginForm') + '" class="signin-form acct-form" novalidate>' +
+        (up ? '<label class="field"><span>Your name</span><input name="name" maxlength="60" required autocomplete="name"></label>' +
+          '<fieldset class="field"><legend>I’m a</legend><div class="optchips">' + ['parent', 'teacher'].map(function (k) {
+            return '<label class="optchip"><input type="radio" name="role" value="' + k + '"' + ((who || 'parent') === k ? ' checked' : '') + '><span>' + (k === 'parent' ? 'Parent' : 'Teacher') + '</span></label>';
+          }).join('') + '</div></fieldset>' : '') +
+        '<label class="field"><span>Email</span><input name="email" type="email" maxlength="200" required autocomplete="email" spellcheck="false" autocapitalize="off"></label>' +
+        '<label class="field"><span>Password</span><input name="password" type="password" maxlength="200" required autocomplete="' + (up ? 'new-password' : 'current-password') + '"></label>' +
+        (up ? '<p class="hint">At least 8 characters.</p>' : '') +
+        '<p id="acctMsg" class="voice-status" role="alert"></p>' +
+        '<button class="btn primary big block" type="submit">' + (up ? 'Create account ' : 'Log in ') + ICON.arrow + '</button></form>' +
+      '<p class="hint">' + (up ? 'Already have an account? <a href="#/login">Log in</a>' : 'New to ChoiceLab? <a href="#/signup">Create an account</a>') + '</p>' +
+      (up ? '' : '<p class="hint">Forgot your password?' + help + '</p>') +
+      '<div class="demo-box"><h2>Just looking?</h2><p>Try the demo: sample students, a sample class and every scenario. No account needed. It’s saved only in this browser.</p>' +
+        (MODE === 'demo' ? '<a class="btn ghost" href="#/">Back to the demo</a>' : '<a class="btn ghost" href="#/demo">Try the demo</a>') + '</div>' +
+    '</section></div>';
   }
 
   /* ───────── TEACHER ───────── */
@@ -1338,10 +1684,19 @@
           title: 'Reset the PIN for ' + ps.name + '?',
           body: 'The old PIN stops working straight away. ' + first(ps.name) + ' will need the new one to open their practice.',
           ok: 'Reset PIN',
-          then: function () { ps.pin = newPin(); showPin = ps.id; save(); folds.access = true; render(true); }
+          then: function () {
+            if (MODE !== 'adult') { ps.pin = newPin(); showPin = ps.id; save(); folds.access = true; render(true); return; }
+            api('POST', '/api/students/' + encodeURIComponent(ps.id) + '/pin', {}).then(function (j) {
+              if (j.status !== 200) { syncNote('error', j.error); return; }
+              freshPins[ps.id] = j.pin; showPin = ps.id; folds.access = true; render(true);
+            }, function () { syncNote('offline'); });
+          }
         });
         break;
+      case 'logout': logout(); break;
+      case 'demo-exit': exitDemo(); break;
       case 'switch-student':
+        if (MODE === 'student') { logout(); break; }
         state.active = null; save(); sessionDone = []; render();
         break;
       case 'preset':
@@ -1354,7 +1709,7 @@
       case 'voice-test':
         var vp = document.getElementById(el.getAttribute('data-for'));
         Voice.key = null;
-        Voice.toggle('test', ['Hi! This is the voice that will read each practice aloud.', 'Listen for how natural it sounds.'], { voice: vp ? vp.value : '' });
+        Voice.toggle('test', VOICE_TEST, { voice: vp ? vp.value : '' });
         break;
       case 'lib-group': libGroup = el.getAttribute('data-group'); render(true); break;
       case 'assign-group':
@@ -1420,6 +1775,7 @@
         });
         break;
       case 'reset':
+        if (live() || MODE === 'guest') return;
         ask({
           title: 'Reset ChoiceLab to the sample data?',
           body: 'This clears every profile, class and all progress saved in this browser.',
@@ -1471,6 +1827,8 @@
   document.addEventListener('submit', function (e) {
     var f = e.target;
     e.preventDefault();
+    if (f.id === 'signInForm' && MODE === 'guest') { studentLogin(f); return; }
+    if (f.id === 'loginForm' || f.id === 'signupForm') { adultLogin(f); return; }
     if (f.id === 'signInForm') {
       var code = f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin = f.elements.pin.value.trim();
       var hit = state.students.filter(function (x) { return x.code === code && x.pin === pin; })[0];
@@ -1526,8 +1884,97 @@
     }
   });
   window.addEventListener('hashchange', function () { render(); });
-  window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); });
+  window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); if (live() && (sync.timer || sync.busy)) flush(true); });
+  /* save before the page is hidden; when it comes back, pick up changes made on other devices */
+  document.addEventListener('visibilitychange', function () {
+    if (!live()) return;
+    if (document.visibilityState === 'hidden') { flush(true); return; }
+    if (sync.busy || sync.timer || play) return;
+    var ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+    api('GET', '/api/state').then(function (j) {
+      if (j.status !== 200 || sync.busy || sync.timer || play) return;
+      var mine = {}; Object.keys(state.progress).forEach(function (k) { mine[k] = state.progress[k] || {}; });
+      if (j.version === sync.version && JSON.stringify(j.progress || {}) === JSON.stringify(mine)) return;
+      state = fromServer(j);
+      if (MODE === 'student') sync.me = JSON.stringify(meOf());
+      render(true);
+    }, function () { /* offline: keep what is on screen */ });
+  });
 
-  paintTheme();
-  render();
+  /* index.html?lines lists every sentence the app reads aloud, at every grade level, for
+     tools/record-voice.js. Save it as audio/lines.json after changing any wording. */
+  function voiceLines() {
+    var seen = {}, out = [], keep = play, lv0 = D.level().id;
+    function add(seg) { var t = seg.text.replace(/\s+/g, ' ').trim(), k = lineKey(t); if (t && !seen[k]) { seen[k] = 1; out.push([k, t]); } }
+    function grab(html) {
+      var box = document.createElement('div');
+      box.innerHTML = html;
+      Array.prototype.forEach.call(box.querySelectorAll('[data-read]'), function (x) {
+        var items = [];
+        if (x.getAttribute('data-say')) items.push(x.getAttribute('data-say'));
+        items.push(x);
+        Voice.segments(items).forEach(add);
+      });
+    }
+    Voice.segments(VOICE_TEST).forEach(add);
+    D.levels.forEach(function (L) {
+      D.setLevel(L.id);
+      D.scenarios.forEach(function (sc) {
+        ['preview', 'practice'].forEach(function (mode) {
+          play = { id: sc.id, mode: mode, step: 1, sel: null, note: '', value: null, first: true };
+          grab(playSituation(sc)); grab(playChoose(sc));
+          sc.choices.forEach(function (c) {
+            play.sel = c.id;
+            grab(playOutcome(sc)); grab(playReflect(sc));
+            if (mode === 'preview') grab(playComplete(sc));
+          });
+        });
+      });
+    });
+    /* what only a signed-in student sees on the last page (their credit total and own words are left to the device) */
+    var extra = ['You made it through another <em>real-life moment.</em>', '+' + CREDIT + ' Courage Credits', 'Earned for practicing a thoughtful next step.',
+      CREDIT + ' Courage Credits kept', 'You earned these the first time. Trying it again is practice too.'];
+    D.values.forEach(function (v) { extra.push('What mattered most to you: <strong>' + esc(v) + '</strong>'); });
+    grab(extra.map(function (h) { return '<p data-read="x">' + h + '</p>'; }).join(''));
+    play = keep; D.setLevel(lv0);
+    return out;
+  }
+  if (/[?&]lines\b/.test(location.search)) {
+    var vl = voiceLines(), json = '[\n' + vl.map(function (x) { return JSON.stringify(x); }).join(',\n') + '\n]\n';
+    var chars = vl.reduce(function (a, x) { return a + x[1].length; }, 0);
+    app.innerHTML = '<div class="page"><h1>Every sentence read aloud</h1><p>' + vl.length + ' sentences, ' + chars.toLocaleString() + ' characters. Save this as <strong>audio/lines.json</strong>, then run tools/record-voice.js.</p>' +
+      '<p><a class="btn primary" download="lines.json" href="data:application/json;charset=utf-8,' + encodeURIComponent(json) + '">Download lines.json</a></p><pre id="voiceLines" style="white-space:pre-wrap">' + esc(json) + '</pre></div>';
+    return;
+  }
+  /* start: find out whether ChoiceLab is running on its server, and who is signed in */
+  function boot() {
+    var started = false, demo = false;
+    try { demo = localStorage.getItem(DEMO_KEY) === '1'; } catch (e) { /* no storage */ }
+    function begin(mode) {
+      if (started) return;
+      started = true;
+      MODE = mode;
+      if (WHO && WHO.paid) LOCKED = false;
+      if (!live()) state = mode === 'guest' ? migrate(emptyState()) : load();
+      if (mode === 'static' || mode === 'demo') save(); /* keeps freshly made access codes and PINs the same on the next visit */
+      if (MODE === 'student') sync.me = JSON.stringify(meOf());
+      paintAccount(); paintTheme(); render();
+    }
+    if (location.protocol === 'file:' || !window.fetch) { begin('static'); return; }
+    var wait = setTimeout(function () { begin(demo ? 'demo' : 'static'); }, 6000);
+    api('GET', '/api/me').then(function (j) {
+      clearTimeout(wait);
+      if (j.status !== 200 || !j.db) { begin('static'); return; }
+      HAS_DB = true;
+      if (!j.who) { begin(demo ? 'demo' : 'guest'); return; }
+      WHO = j.who; MODE = j.who.type;
+      api('GET', '/api/state').then(function (s) {
+        if (s.status !== 200) { WHO = null; MODE = 'static'; begin(demo ? 'demo' : 'guest'); return; }
+        state = fromServer(s);
+        begin(j.who.type);
+      }, function () { WHO = null; MODE = 'static'; begin('static'); });
+    }, function () { clearTimeout(wait); begin('static'); });
+  }
+  boot();
 })();

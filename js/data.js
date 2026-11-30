@@ -816,6 +816,8 @@
     groups: GROUPS, topics: TOPICS, kind: KIND, values: VALUES, levels: LEVELS,
     add: function (list) { list.forEach(function (x) { SCENARIOS.push(x); }); cache = {}; },
     addLevels: function (o) { Object.keys(o).forEach(function (id) { WORDING[id] = o[id]; }); cache = {}; },
+    /* on the server, every scenario and its wording come from the database (/content.js) */
+    load: function (list, wording) { SCENARIOS.length = 0; list.forEach(function (x) { SCENARIOS.push(x); }); WORDING = wording || {}; cache = {}; },
     setLevel: function (lv) { levelNow = LEVELS.some(function (l) { return l.id === lv; }) ? lv : 'middle'; },
     level: function (id) { return LEVELS.filter(function (l) { return l.id === (id || levelNow); })[0] || LEVELS[2]; },
     group: function (id) { return GROUPS.filter(function (g) { return g.id === id; })[0]; },

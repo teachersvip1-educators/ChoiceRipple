@@ -5,10 +5,20 @@ practice real-life situations, choose how they would respond, see what could
 happen, and write a short reflection. Parents and teachers assign practice
 and follow each student's progress.
 
-To open
--------
-Double-click index.html (any modern browser). No install, no server.
-Keep the css and js folders beside index.html.
+Two ways to run it
+------------------
+1. The demo, with no server: double-click index.html (any modern
+   browser). Sample students and classes, saved only in that browser.
+   Keep the css, js and audio folders beside index.html.
+2. The real site, with accounts (see "Running on Railway" below): parents
+   and teachers create accounts with an email and password, students sign
+   in with an access code and a 4-digit PIN, and everything is saved in a
+   Postgres database. The demo is still one tap away ("Try the demo").
+
+To run the real site on your own computer (needs Node 20 or newer):
+  npm install
+  npm start            (http://localhost:8080, data kept in .data/)
+  npm test             (checks sign-up, saving, codes and PINs, lockouts)
 
 What's inside
 -------------
@@ -19,10 +29,21 @@ js/data.js          Sections, the 12 topics, the three grade levels, and the
 js/data-faith.js    The 16 Faith and Spiritual Growth scenarios
 js/levels-1.js to   The same 48 scenarios reworded for Grades 3-5 and for K-2
 js/levels-4.js      (the wording in data.js and data-faith.js is Grades 6-8)
+audio/voices.js     The recorded read-aloud voices (empty until one is recorded)
+audio/lines.json    Every sentence the app reads aloud, for the recorder
+tools/record-voice.js  Records those sentences with an ElevenLabs voice
 js/art.js           Anime-style art drawn as SVG: characters, scenes, and a
                     picture for every choice and its outcome
 js/app.js           Profiles, the practice flow, parent and teacher views
 js/config.js        Switches you can turn on or off (see "Switches" below)
+server/index.js     The server: accounts, sign-in, saving, the scenarios
+server/db.js        The database tables (Postgres)
+server/content.js   Copies the scenarios from the content files into the
+                    database, and serves them to the app from there
+server/auth.js      Passwords, PINs, sessions, limits on wrong tries
+server/admin.js     Account tools for a terminal (see below)
+server/test.js      npm test
+railway.json        How Railway starts and checks the server
 
 The library: 48 scenarios, 12 topics, 4 scenarios in each
 ---------------------------------------------------------
@@ -143,7 +164,8 @@ Switches
 js/config.js holds the app's switches. Open it in Notepad, change the
 value, save, and reload the page.
 
-studentAccess (off by default): a preview of the future sign-in.
+studentAccess (off by default): only for the demo and the no-server
+version. On the real site, students always sign in with their code and PIN.
   Off  Students pick their profile from a list.
   On   Students type their own access code and 4-digit PIN to open only
        their profile, and get a "Sign out" button. Each
@@ -154,11 +176,8 @@ studentAccess (off by default): a preview of the future sign-in.
   before the #, for example  index.html?access=on#/student
   Every student already has a code and PIN saved, so turning the switch
   on later needs no other change.
-  Not built yet (these need a server, so they are not in this prototype):
-  parent and teacher accounts with their own sign-in, QR codes, PINs
-  stored safely off the device, and a limit on wrong PIN tries. Until
-  then the Parent and Teacher tabs are open to anyone using the browser,
-  so the PIN is a preview of the flow, not real protection.
+  In the demo the PIN is a preview of the flow, not real protection: the
+  Parent and Teacher tabs are open to anyone using the browser.
 
 membersOnlyPreviews (off by default): for when the website is officially up.
   Off  Anyone can preview every scenario in the full library.
@@ -167,13 +186,104 @@ membersOnlyPreviews (off by default): for when the website is officially up.
        "Members only" and leads to the Pricing page.
   To look at it without editing the file, add ?members=on to the address
   before the #, for example  index.html?members=on#/library
-  paidMember is the value a real sign-in will set once accounts and
-  payment exist. Until then, turning membersOnlyPreviews on locks the
-  library for everyone, including you.
+  On the real site, an account on the "member" plan can open every
+  preview (npm run admin -- set-plan <email> member). There is no payment
+  yet, so the plan is set by hand. paidMember: true unlocks everything for
+  everyone.
 
 contactEmail (empty by default): the address the "Contact us" buttons on
   the Pricing page write to. While it is empty, the Pricing page says
   sign-up opens when ChoiceLab launches.
+
+Accounts and sign-in (the real site)
+------------------------------------
+Parents and teachers: "Log in" at the top right, or the Parent and Teacher
+tabs, lead to Log in and Create an account (name, Parent or Teacher, email,
+password of at least 8 characters). A new account starts empty. Each
+account has both the Parent and the Teacher view; a teacher's students
+show "From <name>" on their assignments.
+Students: the Student tab asks for the access code and PIN. A student
+signed in this way sees only their own practice; the Parent, Teacher and
+Pricing tabs are hidden, and "Sign out" is at the top right.
+Codes and PINs: when an adult adds a student, the server makes a code no
+one else has and a 4-digit PIN, and the student's profile shows both under
+"Student sign-in". The PIN is stored scrambled (hashed), so it is shown
+only right after it is made; "Make a new PIN" gives a new one, ends the
+student's open sign-ins, and the old PIN stops working. The sign-in link
+(#/join/CODE) opens the sign-in page with the code filled in.
+Wrong tries: 5 wrong PINs lock that code for 15 minutes; 10 wrong
+passwords lock that account for 15 minutes; each device also has a limit.
+On a shared device, adults can still tap "Open <name>'s practice" on a
+profile to let a student practice while the adult is logged in.
+Saving: every change is saved to the server within a second ("Saved" at
+the top right). If the same account was changed on another device first,
+ChoiceLab loads that version and says so.
+Sessions last 30 days for adults and 7 days for students.
+Not built yet: password reset by email (use the admin tool below),
+payments, deleting an account from the app, one student shared between a
+parent's account and a teacher's account (today each account has its own
+students), QR codes.
+Children's data: before real families sign up, check the rules that apply
+where you operate (in the U.S., COPPA for children under 13) and publish a
+privacy policy.
+
+Running on Railway
+------------------
+1. In Railway: New Project -> Deploy from GitHub repo -> ano4l/ChoiceRipple.
+2. In the same project: + New -> Database -> PostgreSQL.
+3. Open the ChoiceRipple service -> Variables -> New Variable:
+     DATABASE_URL = ${{Postgres.DATABASE_URL}}
+   (Railway offers it as a reference to the Postgres service.)
+4. Settings -> Networking -> Generate Domain, for the site's web address.
+5. Deploy. The log should say "Scenarios in the database: 48 (48 added …)"
+   and "ChoiceLab is running … with a postgres database".
+On every start the server creates its tables if they are missing and
+copies the 48 scenarios from the content files into the database table
+`scenarios`; the app then loads them from the database. Changing a
+scenario in the files updates the database on the next deploy. To protect a
+scenario edited directly in the database, set its `edited` column to true.
+Without DATABASE_URL the site still runs, as the demo only.
+Optional variables: SEED_SCENARIOS=off (don't copy the scenarios on
+start), PGSSL=require (only when connecting through Railway's public
+database address).
+Admin tools (Railway: `railway ssh` into the service, then):
+  npm run admin -- list                      accounts and their students
+  npm run admin -- reset-password <email>    prints a temporary password
+  npm run admin -- set-plan <email> member   unlocks members-only previews
+  npm run admin -- seed                      copies the scenarios again now
+
+Recorded voices (ElevenLabs)
+----------------------------
+Every sentence the app reads aloud is fixed text, so it can be recorded
+once and played back as sound files. A recorded voice sounds the same on
+every device, and each word still lights up as it is said. Anything typed
+in (the student's own reflection) and their credit total are still read
+by the device's voice.
+
+1. On elevenlabs.io, pick a paid plan (the free plan does not allow use in
+   a product). All three grade levels come to about 162,000 characters per
+   voice: Creator covers one voice over two months; Pro covers two or
+   three voices in one month. Cancel or drop to a smaller plan afterwards.
+2. Choose a voice (Voice Library -> add it to My Voices) and create an API
+   key (Developers -> API Keys). Put the key on the first line of
+   tools/elevenlabs-key.txt (git ignores that file) or in the environment
+   variable ELEVENLABS_API_KEY. Never commit the key.
+3. In a terminal in this folder (needs Node 18 or newer):
+     node tools/record-voice.js --list-voices
+     node tools/record-voice.js --voice <voice id> --name "Rachel"
+       (counts what would be recorded; nothing is sent)
+     node tools/record-voice.js --voice <voice id> --name "Rachel" --limit 20 --go
+       (records 20 sentences to try; open "When words get heated" at K-2)
+     node tools/record-voice.js --voice <voice id> --name "Rachel" --about "warm, calm" --go
+       (records the rest; already-recorded sentences are skipped, so it can
+       be stopped and run again, for example next month)
+4. The voice then appears first in every voice list ("Recommended: Rachel
+   (recorded)") and is what students hear unless an adult picks another.
+   Offer two or three voices at most: each one is recorded in full.
+After changing any wording, open index.html?lines, save the list as
+audio/lines.json ("Download lines.json"), and run step 3 again: only the
+new sentences are recorded. Each voice is about 3,960 small sound files
+(roughly 100 MB) in audio/<voice name>/.
 
 Editing content
 ---------------
@@ -199,10 +309,8 @@ Notes
   the app picks the most natural-sounding English one it finds (for
   example the "Natural" voices in Microsoft Edge, Google voices in Chrome,
   enhanced voices on iPhone, iPad and Mac).
-  How natural it sounds depends on the device. A fully natural voice on
-  every device needs recorded audio: every line in the app is fixed text,
-  so it can be recorded once (by a person, or with a neural text-to-speech
-  service) and played back as sound files instead of using device voices.
+  How natural it sounds depends on the device. For a fully natural voice
+  on every device, record one (see "Recorded voices" below).
 * Each student has to write 10 words in the reflection at every grade
   level. The number is MIN_WORDS in js/app.js.
 * Fonts: Bricolage Grotesque (headings) and Atkinson Hyperlegible Next

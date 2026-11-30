@@ -1,3 +1,7 @@
 screenshots/
 .DS_Store
 Thumbs.db
+tools/elevenlabs-key.txt
+node_modules/
+.data/
+.env
