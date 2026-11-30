@@ -6,8 +6,8 @@
      STRIPE_WEBHOOK_SECRET          whsec_… from the webhook endpoint you add in Stripe
      STRIPE_PRICE_FAMILY_MONTHLY    price_… for the Family Plan, $4.99 a month
      STRIPE_PRICE_FAMILY_YEARLY     price_… for the Family Plan, $49.99 a year
-     STRIPE_PRICE_SCHOOL_25         price_… for the School Plan, up to 25 students, $249 a year
-     STRIPE_PRICE_SCHOOL_50         price_… for the School Plan, up to 50 students, $499 a year
+     STRIPE_PRICE_SCHOOL_25         not used for now: the School Plan is by enquiry (Pricing page).
+     STRIPE_PRICE_SCHOOL_50         If set, checkout for it works (25 / 50 students), but the page has no button.
    Optional:
      STRIPE_TAX=on                  let Stripe Tax add sales tax at checkout (turn on Stripe Tax first)
      PUBLIC_URL                     the site's address, if Stripe should send people back somewhere
@@ -23,10 +23,10 @@
 'use strict';
 
 const PLANS = {
-  'family-monthly': { env: 'STRIPE_PRICE_FAMILY_MONTHLY', name: 'Family Plan', every: 'month', limit: 0, trial: true },
-  'family-yearly': { env: 'STRIPE_PRICE_FAMILY_YEARLY', name: 'Family Plan', every: 'year', limit: 0, trial: true },
-  'school-25': { env: 'STRIPE_PRICE_SCHOOL_25', name: 'School Plan', every: 'year', limit: 25, trial: false },
-  'school-50': { env: 'STRIPE_PRICE_SCHOOL_50', name: 'School Plan', every: 'year', limit: 50, trial: false }
+  'family-monthly': { env: 'STRIPE_PRICE_FAMILY_MONTHLY', name: 'Family Plan', every: 'month', limit: 0, trial: true, cents: 499 },
+  'family-yearly': { env: 'STRIPE_PRICE_FAMILY_YEARLY', name: 'Family Plan', every: 'year', limit: 0, trial: true, cents: 4999 },
+  'school-25': { env: 'STRIPE_PRICE_SCHOOL_25', name: 'School Plan', every: 'year', limit: 25, trial: false, cents: 24900 },
+  'school-50': { env: 'STRIPE_PRICE_SCHOOL_50', name: 'School Plan', every: 'year', limit: 50, trial: false, cents: 49900 }
 };
 function trialDays() {
   const v = process.env.FAMILY_TRIAL_DAYS;
@@ -39,17 +39,21 @@ function trialOk(row) { return trialDays() > 0 && !!row && !row.trial_used && !r
 const PAID = ['active', 'trialing', 'past_due'];
 
 let client = null, clientKey = '';
+/* keys pasted into Railway sometimes carry a space or a line break; those are dropped */
+const secretKey = () => (process.env.STRIPE_SECRET_KEY || '').trim();
+const webhookSecret = () => (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
 function stripe() {
-  const key = process.env.STRIPE_SECRET_KEY || '';
+  const key = secretKey();
   if (client && (clientKey === key || clientKey === 'fake')) return client;
   const Stripe = require('stripe');
-  client = new Stripe(key); clientKey = key;
+  /* give up on a slow Stripe after 20 seconds, so the page can say why instead of waiting */
+  client = new Stripe(key, { timeout: 20000, maxNetworkRetries: 1 }); clientKey = key;
   return client;
 }
 /* for npm test: a pretend Stripe that answers without the internet */
 function useClient(fake) { client = fake; clientKey = 'fake'; }
 
-function on() { return !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET); }
+function on() { return !!(secretKey() && webhookSecret()); }
 function priceOf(plan) { return PLANS[plan] ? (process.env[PLANS[plan].env] || '').trim() : ''; }
 function planOfPrice(price) { return Object.keys(PLANS).filter(p => priceOf(p) && priceOf(p) === price)[0] || null; }
 /* the plans that can be bought right now */
@@ -116,6 +120,41 @@ async function saveSubscription(db, sub) {
 }
 async function refresh(db, subId) { return saveSubscription(db, await stripe().subscriptions.retrieve(subId)); }
 
+/* On every start: check the Stripe settings and say in the log what is wrong, if anything.
+   Only reads from Stripe (the prices); changes nothing. Also: npm run admin -- stripe-check */
+async function selfCheck(log) {
+  log = log || console.log;
+  const key = secretKey(), wh = webhookSecret(), bad = [];
+  if (!key && !wh) { log('Stripe: payments are off (no STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET).'); return { ok: false, off: true }; }
+  if (!key) bad.push('STRIPE_SECRET_KEY is missing.');
+  else if (/^pk_/.test(key)) bad.push('STRIPE_SECRET_KEY is the publishable key (pk_…). Use the secret key (sk_test_… or sk_live_…).');
+  else if (!/^(sk|rk)_(test|live)_/.test(key)) bad.push('STRIPE_SECRET_KEY should start with sk_test_ or sk_live_.');
+  if (!wh) bad.push('STRIPE_WEBHOOK_SECRET is missing (whsec_… from the webhook endpoint in Stripe).');
+  else if (!/^whsec_/.test(wh)) bad.push('STRIPE_WEBHOOK_SECRET should start with whsec_.');
+  const live = /_live_/.test(key), seen = [];
+  if (key && !/^pk_/.test(key)) {
+    for (const plan of Object.keys(PLANS)) {
+      const id = priceOf(plan), want = PLANS[plan];
+      if (!id) { if (/^family/.test(plan)) bad.push(want.env + ' is missing.'); continue; }
+      if (!/^price_/.test(id)) { bad.push(want.env + ' should be a price ID (price_…), not ' + id.slice(0, 5) + '…' + (/^prod_/.test(id) ? ' (that is the product ID: open the product and copy the price’s ID).' : '.')); continue; }
+      try {
+        const p = await stripe().prices.retrieve(id);
+        const every = p.recurring && p.recurring.interval;
+        const amount = (p.unit_amount / 100).toFixed(2) + ' ' + String(p.currency).toUpperCase() + (every ? ' a ' + every : ' once');
+        if (!p.active) bad.push(want.env + ' (' + amount + ') is archived in Stripe.');
+        else if (!every) bad.push(want.env + ' (' + amount + ') is a one-time price. It must be recurring (' + want.every + 'ly).');
+        else if (every !== want.every) bad.push(want.env + ' is charged every ' + every + '; it should be every ' + want.every + '.');
+        else if (p.livemode !== live) bad.push(want.env + ' is a ' + (p.livemode ? 'live' : 'test') + '-mode price, but the key is a ' + (live ? 'live' : 'test') + ' key.');
+        if (p.active && every && p.unit_amount !== want.cents) log('Stripe: note: ' + want.env + ' is ' + amount + ', but the Pricing page shows ' + (want.cents / 100).toFixed(2) + ' USD.');
+        seen.push(plan + ' ' + amount);
+      } catch (e) { bad.push(want.env + ': ' + (e.message || e.type)); if (e.type === 'StripeAuthenticationError') break; }
+    }
+  }
+  if (bad.length) bad.forEach(b => log('Stripe problem: ' + b));
+  else log('Stripe: OK (' + (live ? 'live' : 'test') + ' mode): ' + seen.join(', '));
+  return { ok: !bad.length, problems: bad };
+}
+
 /* the routes; `who` finds the signed-in person, `fail` sends an error */
 function routes(app, express, getDb, who, fail) {
   /* a problem on Stripe's side (a wrong key, a price that doesn't exist) is reported plainly */
@@ -138,7 +177,7 @@ function routes(app, express, getDb, who, fail) {
     const db = getDb();
     if (!db || !on()) return res.status(503).send('Payments are off');
     let ev;
-    try { ev = stripe().webhooks.constructEvent(req.body, req.get('stripe-signature') || '', process.env.STRIPE_WEBHOOK_SECRET); } catch (e) {
+    try { ev = stripe().webhooks.constructEvent(req.body, req.get('stripe-signature') || '', webhookSecret()); } catch (e) {
       return res.status(400).send('Bad signature');
     }
     const o = ev.data && ev.data.object;
@@ -210,4 +249,4 @@ function routes(app, express, getDb, who, fail) {
   }));
 }
 
-module.exports = { PLANS, trialDays, on, available, isPaid, limitOf, summary, routes, useClient, saveSubscription };
+module.exports = { PLANS, trialDays, siteUrl, selfCheck, on, available, isPaid, limitOf, summary, routes, useClient, saveSubscription };

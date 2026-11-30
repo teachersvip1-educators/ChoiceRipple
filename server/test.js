@@ -11,6 +11,13 @@ Object.assign(process.env, {
 });
 delete process.env.FAMILY_TRIAL_DAYS;
 delete process.env.REQUIRE_PLAN;
+/* email: a pretend Resend that keeps what would have been sent */
+Object.assign(process.env, { RESEND_API_KEY: 're_pretend', EMAIL_FROM: 'ChoiceLab <hello@example.test>', EMAIL_TO: 'owner@example.test' });
+delete process.env.EMAIL_REPLY_TO;
+const sent = [];
+require('./email').useSender(async m => { sent.push(m); return { id: 'email_' + sent.length }; });
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const mailTo = (to, re) => sent.filter(m => m.to[0] === to && (!re || re.test(m.subject)));
 const assert = require('assert');
 const { start, getDb } = require('./index');
 const billing = require('./billing');
@@ -263,6 +270,68 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
     ok(r.status === 200, 'switch on: an account given the member plan by hand has access');
     process.env.REQUIRE_PLAN = 'off';
+
+    /* ───── School Plan enquiries ───── */
+    const enq = client();
+    r = await enq('POST', '/api/enquiries', { name: 'Ms Rivera', email: 'not-an-email', school: 'Oak Middle' });
+    ok(r.status === 400, 'an enquiry needs a valid email');
+    r = await enq('POST', '/api/enquiries', { name: 'Ms Rivera', email: 'Rivera@Example.test', school: 'Oak Middle', role: 'Counselor', students: '51 to 100', message: 'Pilot in the spring?' });
+    ok(r.status === 200, 'a School Plan enquiry is accepted without an account');
+    r = await enq('POST', '/api/enquiries', { name: 'Bot', email: 'bot@example.test', school: 'Spam', website: 'http://spam.example' });
+    const enqRows = await getDb().q('select * from enquiries order by id');
+    ok(r.status === 200 && enqRows.length === 1 && enqRows[0].email === 'rivera@example.test' && enqRows[0].students === '51 to 100',
+      'the enquiry is saved, and one filled in by a robot is quietly dropped');
+    await pause(100);
+    const alert = mailTo('owner@example.test', /New School Plan enquiry: Oak Middle/)[0];
+    ok(alert && alert.reply_to === 'rivera@example.test' && /Pilot in the spring\?/.test(alert.text) && alert.from === 'ChoiceLab <hello@example.test>',
+      'the enquiry is emailed to EMAIL_TO, and replying goes straight to the school');
+    ok(mailTo('rivera@example.test', /School Plan enquiry/).length === 1 && !mailTo('bot@example.test').length, 'the school gets a thank-you email; the robot gets nothing');
+
+    /* ───── password reset by email ───── */
+    const lost = client(), other2 = client();
+    r = await lost('GET', '/api/me');
+    ok(r.json.mail === true, 'the app is told password reset by email is available');
+    sent.length = 0;
+    r = await lost('POST', '/api/password/forgot', { email: 'nobody@example.test' });
+    await pause(100);
+    ok(r.status === 200 && sent.length === 0, 'an email with no account gets the same answer, and nothing is sent');
+    r = await lost('POST', '/api/password/forgot', { email: 'Paula@Example.test' });
+    await pause(150);
+    const resetMail = mailTo('paula@example.test', /Reset your ChoiceLab password/)[0];
+    const link = resetMail && (resetMail.text.match(/#\/reset\/([A-Za-z0-9_-]{20,})/) || [])[1];
+    ok(r.status === 200 && !!link && /http:\/\/127\.0\.0\.1:\d+\/#\/reset\//.test(resetMail.text), 'the account’s owner is emailed a reset link to this site');
+    ok((await getDb().q('select token_hash from password_resets'))[0].token_hash !== link, 'only a hash of the link is stored');
+    r = await lost('POST', '/api/password/reset', { token: link, password: 'short' });
+    ok(r.status === 400, 'a new password under 8 characters is refused');
+    r = await lost('POST', '/api/password/reset', { token: 'made-up-token-made-up-token', password: 'new-pass-2468' });
+    ok(r.status === 400 && /expired|used/.test(r.json.error), 'a made-up link is refused');
+    r = await lost('POST', '/api/password/reset', { token: link, password: 'new-pass-2468' });
+    ok(r.status === 200 && r.json.role === 'parent', 'the link sets a new password');
+    r = await lost('GET', '/api/me');
+    ok(r.json.who && r.json.who.email === 'paula@example.test', 'and logs in on this device');
+    r = await payer('GET', '/api/state');
+    ok(r.status === 401, 'the account’s other sign-ins are ended');
+    r = await other2('POST', '/api/login', { email: 'paula@example.test', password: 'test-pass-321' });
+    ok(r.status === 401, 'the old password stops working');
+    r = await other2('POST', '/api/login', { email: 'paula@example.test', password: 'new-pass-2468' });
+    ok(r.status === 200, 'the new password works');
+    r = await lost('POST', '/api/password/reset', { token: link, password: 'another-pass-1357' });
+    ok(r.status === 400, 'a link works only once');
+    await pause(100);
+    ok(mailTo('paula@example.test', /password was changed/).length === 1, 'the owner is emailed that the password changed');
+    await lost('POST', '/api/password/forgot', { email: 'paula@example.test' });
+    await pause(150);
+    const link2 = (mailTo('paula@example.test', /Reset your/).pop().text.match(/#\/reset\/([A-Za-z0-9_-]{20,})/) || [])[1];
+    await getDb().q("update password_resets set expires_at = now() - interval '1 minute' where used_at is null");
+    r = await lost('POST', '/api/password/reset', { token: link2, password: 'another-pass-1357' });
+    ok(link2 && link2 !== link && r.status === 400, 'a link older than an hour is refused');
+    for (let i = 0; i < 4; i++) { await lost('POST', '/api/password/forgot', { email: 'tess@example.test' }); await pause(60); }
+    await pause(200);
+    ok(mailTo('tess@example.test', /Reset your/).length === 3, 'one account gets at most 3 links an hour');
+    const keyWas = process.env.RESEND_API_KEY; delete process.env.RESEND_API_KEY;
+    r = await anon('POST', '/api/password/forgot', { email: 'tess@example.test' });
+    ok(r.status === 503, 'without RESEND_API_KEY, reset by email says it isn’t set up');
+    process.env.RESEND_API_KEY = keyWas;
 
     console.log('\nAll ' + passed + ' checks passed.');
   } finally {

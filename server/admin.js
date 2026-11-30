@@ -2,6 +2,8 @@
      npm run admin -- list                         accounts, with how many students each has
      npm run admin -- reset-password <email>       makes a new temporary password and prints it
      npm run admin -- set-plan <email> member      turns on members-only previews for that account (or: free)
+     npm run admin -- enquiries                    School Plan enquiries waiting for a reply (add: all)
+     npm run admin -- answered <number>            marks an enquiry answered
      npm run admin -- seed                         saves the scenarios from the content files into the database now */
 'use strict';
 const DB = require('./db');
@@ -34,11 +36,22 @@ const content = require('./content');
     const a = await find();
     await db.q('update accounts set plan = $2 where id = $1', [a.id, arg]);
     console.log(a.email + ' is now on the ' + arg + ' plan.');
+  } else if (cmd === 'enquiries') {
+    /* School Plan enquiries, newest first; "all" includes the ones already marked answered */
+    const rows = await db.q(`select * from enquiries ${email === 'all' ? '' : 'where not answered'} order by created_at desc`);
+    rows.forEach(r => console.log('#' + r.id + '  ' + r.created_at.toISOString().slice(0, 10) + (r.answered ? '  (answered)' : '') +
+      '\n  ' + r.name + ' <' + r.email + '>  ·  ' + r.role + '\n  ' + r.school + '  ·  ' + r.students + ' students' + (r.message ? '\n  "' + r.message + '"' : '') + '\n'));
+    console.log(rows.length + (email === 'all' ? ' enquiries' : ' enquiries waiting for a reply (add "all" to see answered ones too)'));
+  } else if (cmd === 'answered') {
+    const r = await db.q('update enquiries set answered = true where id = $1 returning id', [Number(email) || 0]);
+    console.log(r.length ? 'Enquiry #' + r[0].id + ' is marked answered.' : 'No enquiry #' + email + '.');
+  } else if (cmd === 'stripe-check') {
+    await require('./billing').selfCheck();
   } else if (cmd === 'seed') {
     const s = await content.seed(db);
     console.log('Scenarios in the database: ' + s.total + ' (' + s.added + ' added, ' + s.updated + ' updated)');
   } else {
-    console.log('Commands: list · reset-password <email> · set-plan <email> member|free · seed');
+    console.log('Commands: list · reset-password <email> · set-plan <email> member|free · enquiries [all] · answered <number> · stripe-check · seed');
   }
   await db.close();
 })().catch(e => { console.error(e.message); process.exit(1); });

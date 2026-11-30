@@ -19,6 +19,7 @@
   var MODE = 'static', WHO = null, HAS_DB = false;
   var PAY = [], TRIAL = 0; // plans that can be bought on this server (Stripe), and the Family Plan's free days
   var PLAN_REQ = false;     // the requirePlan switch, as the server reports it
+  var MAIL = false;         // the server can send email (password reset links)
   function live() { return MODE === 'adult' || MODE === 'student'; }
   function canPreview(id) { return !LOCKED || D.featured.indexOf(id) >= 0; }
   var CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L, so a code is easy to read out and type
@@ -350,7 +351,8 @@
       billBusy = false;
       if (j.status === 200 && j.url) { wantPlan(''); location.href = j.url; return; }
       if (btn) btn.disabled = false;
-      payMsg(j.error || 'That didn’t work. Try again.');
+      payMsg(j.error || (j.status === 200 ? 'Stripe didn’t return a checkout page. Try again.'
+        : 'That didn’t work (the server answered ' + j.status + '). Try again in a minute. If it keeps happening, check the Railway logs.'));
     }, function () { billBusy = false; if (btn) btn.disabled = false; payMsg('ChoiceLab can’t be reached. Check your internet connection.'); });
   }
   /* requirePlan is on and this account has no plan (or trial): adding students, assigning Labs and progress reports wait for one */
@@ -799,8 +801,14 @@
     if (!state) return; /* still starting */
     var r = route(), html, nav = 'home', here = location.hash || '#/';
     if (r.name === 'demo') { if (HAS_DB && !live()) enterDemo(); else location.replace('#/'); return; }
-    if ((r.name === 'login' || r.name === 'signup') && !HAS_DB) { location.replace('#/'); return; }
-    if (MODE === 'student' && (r.name === 'parent' || r.name === 'teacher' || r.name === 'login' || r.name === 'signup')) { location.replace('#/student'); return; }
+    if ((r.name === 'login' || r.name === 'signup' || r.name === 'forgot' || r.name === 'reset') && !HAS_DB) { location.replace('#/'); return; }
+    if (r.name === 'reset' && r.a) {
+      /* the link from the email: keep the token out of the address bar and the history */
+      try { sessionStorage.setItem('choiceLab.reset', r.a); } catch (e) { resetToken = r.a; }
+      location.replace('#/reset');
+      return;
+    }
+    if (MODE === 'student' && (r.name === 'parent' || r.name === 'teacher' || r.name === 'login' || r.name === 'signup' || r.name === 'enquire' || r.name === 'forgot')) { location.replace('#/student'); return; }
     if (MODE === 'adult' && (r.name === 'login' || r.name === 'signup')) { location.replace(WHO.role === 'teacher' ? '#/teacher' : '#/parent'); return; }
     if (MODE === 'guest' && (r.name === 'practice' || r.name === 'done')) { location.replace('#/student'); return; }
     if (r.name === 'join') {
@@ -840,6 +848,9 @@
     else if (r.name === 'parent') { nav = 'parent'; lookNow = r.a ? lookOf(student(r.a)) : null; html = r.a ? viewParentStudent(r.a) : viewParent(); }
     else if (r.name === 'teacher') { nav = 'teacher'; lookNow = r.a === 's' ? lookOf(student(r.b)) : null; html = r.a === 'g' ? viewTeacherGroup(r.b) : r.a === 's' ? viewTeacherStudent(r.b) : viewTeacher(); }
     else if (r.name === 'pricing') { nav = 'pricing'; html = viewPricing(r.a, r.b); }
+    else if (r.name === 'enquire') { nav = 'pricing'; html = viewEnquire(); }
+    else if (r.name === 'forgot') { nav = lastRole; html = viewForgot(); }
+    else if (r.name === 'reset') { nav = lastRole; html = viewReset(); }
     else html = viewHome();
     if (html == null) return; // a view redirected
     if (r.name !== 'practice' && r.name !== 'preview') { play = null; if (r.name !== 'done') lastPage = here; }
@@ -1501,7 +1512,8 @@
   /* parents and teachers: log in or create an account */
   function viewAccount(kind, role) {
     var up = kind === 'signup', who = role === 'teacher' ? 'teacher' : role === 'parent' ? 'parent' : '';
-    var help = CFG.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(CFG.contactEmail) ? ' <a href="mailto:' + esc(CFG.contactEmail) + '">Email ChoiceLab</a> and we’ll reset it.' : ' Contact ChoiceLab and we’ll reset it.';
+    var help = MAIL ? ' <a href="#/forgot">Reset it by email</a>.'
+      : CFG.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(CFG.contactEmail) ? ' <a href="mailto:' + esc(CFG.contactEmail) + '">Email ChoiceLab</a> and we’ll reset it.' : ' Contact ChoiceLab and we’ll reset it.';
     return '<div class="page narrow"><section class="panel center signin acct-page">' +
       '<p class="eyebrow">' + (who === 'teacher' ? 'Teachers' : who === 'parent' ? 'Parents' : 'Parents and teachers') + '</p>' +
       '<h1>' + (up ? 'Create your account' : 'Log in') + '</h1>' +
@@ -1702,15 +1714,10 @@
         btn(pl, t ? 'Start ' + t + '-day free trial' : 'Subscribe', 'primary block') + '</div>';
     }).join('') + '</div>';
     else famEnd = ok ? contact('ChoiceLab Family Plan', 'Contact us to get started', 'btn primary block') : soon;
-    /* School Plan: yearly, no trial */
-    var sch = ['school-25', 'school-50'].filter(payOpen), tierBtn = function (pl) {
-      if (cur === pl) return '<span class="plan-mine">' + ICON.check + ' Your plan</span>';
-      return !has && sch.indexOf(pl) >= 0 ? btn(pl, 'Choose', 'small primary') : '';
-    }, schEnd;
-    if (cur === 'school-25' || cur === 'school-50') schEnd = '';
-    else if (has) schEnd = switchNote;
-    else if (sch.length) schEnd = '<p class="hint payopt-terms">Billed once a year: the price is charged today, then on the same date each year until you cancel. There’s no free trial on the School Plan.</p>';
-    else schEnd = ok ? contact('ChoiceLab School Plan: Founding Pilot', 'Contact us about the pilot', 'btn ghost block') : soon;
+    /* School Plan: by enquiry, while school pricing is being worked out */
+    var schEnd = cur === 'school-25' || cur === 'school-50' ? '<p class="plan-mine">' + ICON.check + ' Your plan</p>'
+      : HAS_DB ? '<a class="btn primary block" href="#/enquire">Enquire about the School Plan ' + ICON.arrow + '</a>'
+      : ok ? contact('ChoiceLab School Plan', 'Enquire about the School Plan', 'btn primary block') : soon;
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '</div>' +
       '<section class="phead"><p class="eyebrow">ChoiceLab</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
@@ -1725,16 +1732,112 @@
           '<ul class="plan-list">' + tick('Access to the Labs') + tick('Age and grade-level selection') + tick('Child profiles') + tick('Parent progress tracking') + '</ul>' +
           famEnd + '</article>' +
         '<article class="plan school"><p class="eyebrow">For schools</p><h2>School Plan <span class="plan-tag">Founding Pilot</span></h2>' +
-          '<ul class="tiers">' +
-            '<li><span>Up to 25 students</span><span class="tier-right"><strong>$249<small>/year</small></strong>' + tierBtn('school-25') + '</span></li>' +
-            '<li><span>Up to 50 students</span><span class="tier-right"><strong>$499<small>/year</small></strong>' + tierBtn('school-50') + '</span></li>' +
-            '<li><span>More than 50 students</span><strong>' + (ok ? contact('ChoiceLab School Plan: more than 50 students', 'Contact us', '') : 'Contact us') + '</strong></li>' +
-          '</ul>' +
+          '<p class="price"><span class="amt"><strong>Enquire</strong></span></p>' +
+          '<p class="plan-sub">For classes, small groups and whole schools. Tell us about your school and we’ll get back to you with pricing.</p>' +
+          '<ul class="plan-list">' + tick('Teacher view with classes and groups') + tick('Assign to a class, a group or one student') + tick('See how the class is choosing') + tick('Student sign-in with access codes and PINs') + '</ul>' +
           schEnd + '</article>' +
       '</div>' +
-      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLab never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLab account first.' : '')
+      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLab never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLab account first.' : '') + ' The School Plan is by enquiry; nothing is charged for it here.'
         : 'ChoiceLab is still a prototype. Nothing can be bought here yet and no payment is taken.') + '</p>' +
     '</div>';
+  }
+
+  /* "Forgot your password?" and the page the emailed link opens */
+  var forgotSent = '', resetToken = '';
+  function viewForgot() {
+    var sent = forgotSent; forgotSent = '';
+    return '<div class="page narrow"><section class="panel center signin acct-page">' +
+      '<p class="eyebrow">Parents and teachers</p>' +
+      (sent ? '<h1>Check your email</h1><p class="lede">If there’s a ChoiceLab account for <strong>' + esc(sent) + '</strong>, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>' +
+          '<p class="hint">Nothing there after a few minutes? Check your spam or junk folder, or <a href="#/forgot">try again</a>.</p><p><a class="btn ghost" href="#/login">Back to Log in</a></p>'
+        : '<h1>Forgot your password?</h1>' +
+          (MAIL ? '<p class="lede">Type the email you use for ChoiceLab. We’ll send you a link to choose a new password.</p>' +
+            '<form id="forgotForm" class="signin-form acct-form" novalidate>' +
+              '<label class="field"><span>Email</span><input name="email" type="email" maxlength="200" required autocomplete="email" spellcheck="false" autocapitalize="off"></label>' +
+              '<p id="forgotMsg" class="voice-status" role="alert"></p>' +
+              '<button class="btn primary big block" type="submit">Send me a link ' + ICON.arrow + '</button></form>'
+            : '<p class="lede">Contact ChoiceLab and we’ll reset it for you.</p>') +
+          '<p class="hint"><a href="#/login">Back to Log in</a></p>') +
+    '</section></div>';
+  }
+  function getResetToken() { try { return sessionStorage.getItem('choiceLab.reset') || resetToken; } catch (e) { return resetToken; } }
+  function viewReset() {
+    if (!getResetToken()) {
+      return '<div class="page narrow"><section class="panel center signin acct-page"><h1>This link has expired</h1>' +
+        '<p class="lede">Reset links work once, for 1 hour. Ask for a new one.</p><p><a class="btn primary" href="#/forgot">Send me a new link</a></p></section></div>';
+    }
+    return '<div class="page narrow"><section class="panel center signin acct-page">' +
+      '<p class="eyebrow">Parents and teachers</p><h1>Choose a new password</h1><p class="lede">You’ll be logged in straight after, and signed out on your other devices.</p>' +
+      '<form id="resetForm" class="signin-form acct-form" novalidate>' +
+        '<label class="field"><span>New password</span><input name="password" type="password" maxlength="200" required autocomplete="new-password"></label>' +
+        '<label class="field"><span>Type it again</span><input name="again" type="password" maxlength="200" required autocomplete="new-password"></label>' +
+        '<p class="hint">At least 8 characters.</p>' +
+        '<p id="resetMsg" class="voice-status" role="alert"></p>' +
+        '<button class="btn primary big block" type="submit">Save and log in ' + ICON.arrow + '</button></form>' +
+    '</section></div>';
+  }
+  function sendForgot(f) {
+    var email = f.elements.email.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { formBusy(f, false, 'forgotMsg', 'Please type a valid email address.'); f.elements.email.focus(); return; }
+    formBusy(f, true, 'forgotMsg', '');
+    api('POST', '/api/password/forgot', { email: email }).then(function (j) {
+      if (j.status === 200) { forgotSent = email; render(); return; }
+      formBusy(f, false, 'forgotMsg', j.error || 'That didn’t work. Try again.');
+    }, function () { formBusy(f, false, 'forgotMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+  }
+  function sendReset(f) {
+    var pw = f.elements.password.value, again = f.elements.again.value;
+    if (pw.length < 8) { formBusy(f, false, 'resetMsg', 'Your password needs at least 8 characters.'); f.elements.password.focus(); return; }
+    if (pw !== again) { formBusy(f, false, 'resetMsg', 'The two passwords don’t match. Type them again.'); f.elements.again.value = ''; f.elements.again.focus(); return; }
+    formBusy(f, true, 'resetMsg', '');
+    api('POST', '/api/password/reset', { token: getResetToken(), password: pw }).then(function (j) {
+      if (j.status === 200) {
+        try { sessionStorage.removeItem('choiceLab.reset'); localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ }
+        resetToken = '';
+        leave(j.role === 'teacher' ? '#/teacher' : '#/parent');
+        return;
+      }
+      if (j.status === 400 && /expired|used/.test(j.error || '')) { try { sessionStorage.removeItem('choiceLab.reset'); } catch (e) { /* no storage */ } resetToken = ''; render(); return; }
+      formBusy(f, false, 'resetMsg', j.error || 'That didn’t work. Try again.');
+    }, function () { formBusy(f, false, 'resetMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+  }
+
+  /* School Plan enquiries: saved on the server for ChoiceLab to answer */
+  var enquirySent = '';
+  function viewEnquire() {
+    if (!HAS_DB) { location.replace('#/pricing'); return null; }
+    var sent = enquirySent; enquirySent = '';
+    var me = MODE === 'adult' && WHO ? WHO : {};
+    var opt = function (list) { return list.map(function (x) { return '<option>' + x + '</option>'; }).join(''); };
+    return '<div class="page narrow"><div class="ptop">' + backBtn('#/pricing') + '</div><section class="panel acct-page enquire">' +
+      '<p class="eyebrow">School Plan</p>' +
+      (sent ? '<h1>Thank you!</h1><p class="lede">We’ve got your enquiry and will reply to <strong>' + esc(sent) + '</strong>.</p><p><a class="btn ghost" href="#/pricing">Back to Pricing</a></p>'
+      : '<h1>Enquire about the School Plan</h1><p class="lede">Tell us a little about your school. We’ll reply by email with pricing and how to get started.</p>' +
+        '<form id="enquiryForm" class="signin-form acct-form" novalidate>' +
+          '<label class="field"><span>Your name</span><input name="name" maxlength="80" required autocomplete="name" value="' + esc(me.name || '') + '"></label>' +
+          '<label class="field"><span>Email</span><input name="email" type="email" maxlength="200" required autocomplete="email" spellcheck="false" autocapitalize="off" value="' + esc(me.email || '') + '"></label>' +
+          '<label class="field"><span>School or organization</span><input name="school" maxlength="120" required autocomplete="organization"></label>' +
+          '<label class="field"><span>Your role</span><select name="role">' + opt(['Teacher', 'Counselor', 'Principal or administrator', 'District staff', 'Other']) + '</select></label>' +
+          '<label class="field"><span>About how many students?</span><select name="students">' + opt(['Fewer than 25', '25 to 50', '51 to 100', '101 to 500', 'More than 500']) + '</select></label>' +
+          '<label class="field"><span>Anything else? <em>(optional)</em></span><textarea name="message" maxlength="2000" rows="4"></textarea></label>' +
+          '<label class="hp" aria-hidden="true">Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label>' +
+          '<p id="enqMsg" class="voice-status" role="alert"></p>' +
+          '<button class="btn primary big block" type="submit">Send enquiry ' + ICON.arrow + '</button>' +
+          '<p class="hint">We use these details only to reply to you.</p>' +
+        '</form>') +
+    '</section></div>';
+  }
+  function sendEnquiry(f) {
+    var el = f.elements, body = {};
+    ['name', 'email', 'school', 'role', 'students', 'message', 'website'].forEach(function (k) { body[k] = el[k].value.trim(); });
+    if (!body.name) { el.name.focus(); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) { formBusy(f, false, 'enqMsg', 'Please type a valid email address.'); el.email.focus(); return; }
+    if (!body.school) { el.school.focus(); return; }
+    formBusy(f, true, 'enqMsg', '');
+    api('POST', '/api/enquiries', body).then(function (j) {
+      if (j.status === 200) { enquirySent = body.email; render(); return; }
+      formBusy(f, false, 'enqMsg', j.error || 'That didn’t send. Try again.');
+    }, function () { formBusy(f, false, 'enqMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
   }
 
   /* ───────── light and dark view ───────── */
@@ -2006,6 +2109,9 @@
       draft = null;
       save(); go('#/student'); return;
     }
+    if (f.id === 'enquiryForm') { sendEnquiry(f); return; }
+    if (f.id === 'forgotForm') { sendForgot(f); return; }
+    if (f.id === 'resetForm') { sendReset(f); return; }
     if ((f.id === 'addStudentForm' || f.id === 'rosterForm') && planLock()) { go('#/pricing'); return; }
     if (f.id === 'addStudentForm') {
       var nm = f.elements.name.value.trim(); if (!nm) { f.elements.name.focus(); return; }
@@ -2123,7 +2229,7 @@
       clearTimeout(wait);
       if (j.status !== 200 || !j.db) { begin('static'); return; }
       HAS_DB = true;
-      PAY = j.pay || []; TRIAL = j.trialDays || 0; PLAN_REQ = !!j.planRequired;
+      PAY = j.pay || []; TRIAL = j.trialDays || 0; PLAN_REQ = !!j.planRequired; MAIL = !!j.mail;
       if (!j.who) { begin(demo ? 'demo' : 'guest'); return; }
       WHO = j.who; MODE = j.who.type;
       api('GET', '/api/state').then(function (s) {

@@ -15,6 +15,7 @@ const DB = require('./db');
 const content = require('./content');
 const A = require('./auth');
 const billing = require('./billing');
+const mail = require('./email');
 
 const ROOT = path.resolve(__dirname, '..');
 /* for trying it on your own computer: node server/index.js --port 8780 --memory */
@@ -160,6 +161,10 @@ async function studentState(q, accountId, sid) {
 const loginLimit = A.limiter(30, LOCK_MIN * 60000);
 const signupLimit = A.limiter(10, 60 * 60000);
 const pinLimit = A.limiter(120, LOCK_MIN * 60000); /* a whole classroom can share one address */
+const enquiryLimit = A.limiter(5, 60 * 60000);
+const forgotLimit = A.limiter(10, 60 * 60000);
+const resetLimit = A.limiter(30, LOCK_MIN * 60000);
+const RESET_MIN = 60;
 
 app.get('/api/health', (req, res) => res.json({ ok: true, db: !!db }));
 
@@ -167,13 +172,13 @@ app.get('/api/me', h(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const w = await who(req), pay = db ? billing.available() : [];
   const planRequiredNow = !!db && planRequired();
-  if (!w) return res.json({ db: !!db, pay, trialDays: pay.length ? billing.trialDays() : 0, planRequired: planRequiredNow, who: null });
+  if (!w) return res.json({ db: !!db, pay, trialDays: pay.length ? billing.trialDays() : 0, planRequired: planRequiredNow, mail: !!db && mail.on(), who: null });
   if (w.sid) {
     const st = await studentState(db.q, w.accountId, w.sid);
     const me = st.doc.students[0] || {};
     return res.json({ db: true, pay: [], who: { type: 'student', sid: w.sid, name: me.name || '' } });
   }
-  res.json({ db: true, pay, planRequired: planRequiredNow, who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.billing.paid, billing: w.billing } });
+  res.json({ db: true, pay, planRequired: planRequiredNow, mail: mail.on(), who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.billing.paid, billing: w.billing } });
 }));
 
 app.post('/api/signup', needDb, h(async (req, res) => {
@@ -325,6 +330,64 @@ app.put('/api/me', needDb, studentOnly, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* "Forgot your password?": email a one-time link. The answer is the same whether or not the
+   account exists, and the email goes out after answering, so no one can test which emails have accounts. */
+app.post('/api/password/forgot', needDb, h(async (req, res) => {
+  if (!mail.on()) return fail(res, 503, 'Password reset by email isn’t set up yet. Contact ChoiceLab and we’ll reset it.');
+  if (!forgotLimit(req.ip)) return fail(res, 429, 'Too many tries from here. Try again in an hour.');
+  const email = str((req.body || {}).email, 200).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, 'Please type a valid email address.');
+  res.json({ ok: true });
+  try {
+    const a = (await db.q('select id, name, email from accounts where email = $1', [email]))[0];
+    if (!a) return;
+    /* at most 3 links an hour for one account */
+    if ((await db.q("select count(*)::int as n from password_resets where account_id = $1 and created_at > now() - interval '1 hour'", [a.id]))[0].n >= 3) return;
+    const t = A.newToken();
+    await db.q(`insert into password_resets (token_hash, account_id, expires_at) values ($1, $2, now() + ($3 || ' minutes')::interval)`, [A.tokenHash(t), a.id, String(RESET_MIN)]);
+    await mail.resetLink(a.email, String(a.name || '').split(/\s+/)[0], billing.siteUrl(req) + '/#/reset/' + t);
+  } catch (e) { console.error('Password reset email:', e.message); }
+}));
+
+/* the link from that email: a new password, then signed in; every other sign-in ends */
+app.post('/api/password/reset', needDb, h(async (req, res) => {
+  if (!resetLimit(req.ip)) return fail(res, 429, 'Too many tries. Wait ' + LOCK_MIN + ' minutes, then try again.');
+  const t = str((req.body || {}).token, 100), pw = typeof (req.body || {}).password === 'string' ? req.body.password : '';
+  if (pw.length < 8 || pw.length > 200) return fail(res, 400, 'Your password needs at least 8 characters.');
+  const hashed = await A.hash(pw);
+  const a = await db.tx(async q => {
+    const r = (await q(`update password_resets set used_at = now() where token_hash = $1 and used_at is null and expires_at > now()
+      returning account_id`, [A.tokenHash(t)]))[0];
+    if (!r) return null;
+    const acct = (await q('update accounts set password_hash = $2, failed_logins = 0, locked_until = null, last_login_at = now() where id = $1 returning id, name, email, role', [r.account_id, hashed]))[0];
+    await q('delete from password_resets where account_id = $1 and used_at is null', [r.account_id]);
+    await q('delete from sessions where account_id = $1 and sid is null', [r.account_id]);
+    return acct;
+  });
+  if (!a) return fail(res, 400, 'This link has expired or was already used. Ask for a new one.');
+  await startSession(req, res, a.id, null);
+  res.json({ ok: true, role: a.role });
+  mail.passwordChanged(a.email, String(a.name || '').split(/\s+/)[0]).catch(() => {});
+}));
+
+/* a School Plan enquiry from the Pricing page; read them with: npm run admin -- enquiries */
+app.post('/api/enquiries', needDb, h(async (req, res) => {
+  const b = req.body || {};
+  if (str(b.website, 200)) return res.json({ ok: true }); /* filled in by a robot: say thanks, keep nothing */
+  if (!enquiryLimit(req.ip)) return fail(res, 429, 'Too many enquiries from here. Try again in an hour.');
+  const name = str(b.name, 80), email = str(b.email, 200).toLowerCase(), school = str(b.school, 120);
+  if (!name) return fail(res, 400, 'Please type your name.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, 'Please type a valid email address.');
+  if (!school) return fail(res, 400, 'Please type the name of your school or organization.');
+  const w = await who(req);
+  const row = (await db.q('insert into enquiries (name, email, school, role, students, message, account_id) values ($1, $2, $3, $4, $5, $6, $7) returning *',
+    [name, email, school, str(b.role, 60), str(b.students, 40), str(b.message, 2000), w && !w.sid ? w.accountId : null]))[0];
+  /* email you the enquiry and thank the school; neither holds up the answer */
+  Promise.all([mail.enquiryAlert(row), mail.enquiryThanks(row)]).catch(() => {});
+  console.log('New School Plan enquiry (' + str(b.students, 40) + ' students). See it with: npm run admin -- enquiries');
+  res.json({ ok: true });
+}));
+
 /* an adult gives a student a new PIN; the old one and any open sign-ins stop working */
 app.post('/api/students/:sid/pin', needDb, adultOnly, h(async (req, res) => {
   const w = req._who, sid = String(req.params.sid);
@@ -338,8 +401,10 @@ app.post('/api/students/:sid/pin', needDb, adultOnly, h(async (req, res) => {
 app.use('/api', (req, res) => fail(res, 404, 'Not found.'));
 
 /* ───────── the app ───────── */
-function indexHtml() {
+function indexHtml(req) {
   let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  /* link previews need the picture's full address */
+  if (req) html = html.replace('content="img/share.png"', 'content="' + billing.siteUrl(req) + '/img/share.png"');
   if (db) {
     /* with a database, the scenarios come from it rather than from the content files */
     html = html.replace(/\s*<script src="js\/data-faith\.js"><\/script>/, '').replace(/\s*<script src="js\/levels-\d+\.js"><\/script>/g, '')
@@ -349,7 +414,7 @@ function indexHtml() {
 }
 app.get(['/', '/index.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
-  res.type('html').send(indexHtml());
+  res.type('html').send(indexHtml(req));
 });
 app.get('/content.js', h(async (req, res) => {
   if (!db) return res.status(404).type('js').send('/* no database */');
@@ -360,6 +425,8 @@ app.get('/content.js', h(async (req, res) => {
 app.use('/css', express.static(path.join(ROOT, 'css'), { index: false }));
 app.use('/js', express.static(path.join(ROOT, 'js'), { index: false }));
 app.use('/audio', express.static(path.join(ROOT, 'audio'), { index: false, maxAge: '7d' }));
+app.use('/img', express.static(path.join(ROOT, 'img'), { index: false, maxAge: '7d' }));
+app.get('/favicon.ico', (req, res) => res.sendFile(path.join(ROOT, 'img', 'favicon.ico'), { maxAge: '7d' }));
 app.use((req, res) => res.status(404).type('text').send('Not found'));
 
 app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
@@ -378,10 +445,19 @@ async function start() {
     }
   }
   return new Promise(resolve => {
-    const srv = app.listen(PORT, () => { console.log('ChoiceLab is running on port ' + PORT + (db ? ' with a ' + db.kind + ' database' : ' as the demo only (no database)')); resolve(srv); });
+    const srv = app.listen(PORT, () => {
+      console.log('ChoiceLab is running on port ' + PORT + (db ? ' with a ' + db.kind + ' database' : ' as the demo only (no database)'));
+      if (db && require.main === module) billing.selfCheck().catch(e => console.error('Stripe check failed:', e.message));
+      resolve(srv);
+    });
   });
 }
 
+/* a stray error somewhere is written to the log instead of stopping the whole site */
+if (require.main === module) {
+  process.on('unhandledRejection', e => console.error('Unhandled error:', e));
+  process.on('uncaughtException', e => console.error('Uncaught error:', e));
+}
 if (require.main === module) start().catch(e => { console.error('ChoiceLab could not start:', e); process.exit(1); });
 
 module.exports = { app, start, getDb: () => db };

@@ -43,6 +43,9 @@ server/content.js   Copies the scenarios from the content files into the
 server/auth.js      Passwords, PINs, sessions, limits on wrong tries
 server/admin.js     Account tools for a terminal (see below)
 server/billing.js   Payments with Stripe (see "Payments (Stripe)" below)
+server/email.js     Email through Resend (see "Email (Resend)" below)
+img/                The ChoiceLab logo: the header mark, browser icons, and the
+                    picture shown when a link to the site is shared
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 
@@ -142,10 +145,12 @@ Teacher  Your classes and groups -> open one. "Assign practice to
          confirmation first.
          Adding a new student to a class asks for their grade level.
 Pricing  "Pricing" in the top menu. Family Plan: $4.99/month or
-         $49.99/year. School Plan (Founding Pilot): up to 25 students
-         $249/year, up to 50 students $499/year, more than 50 contact us.
-         On the real site with Stripe set up, plans are bought here (see
-         "Payments (Stripe)"); otherwise see contactEmail under Switches.
+         $49.99/year, with a 7-day free trial. On the real site with Stripe
+         set up, it is bought here (see "Payments (Stripe)"); otherwise see
+         contactEmail under Switches.
+         School Plan (Founding Pilot): by enquiry, no prices shown. "Enquire
+         about the School Plan" opens a short form (name, email, school,
+         role, about how many students, a message), saved on the server.
 View     The button at the top right switches between the dark view and
          the light view. The choice is remembered in that browser.
 Assign   "Assign practice" is on every student card (Parent page) and every
@@ -207,8 +212,8 @@ Teacher views. Only on the real site with accounts.
   Turn it on only once Stripe is set up, or no one can get a plan.
   On Railway, the variable REQUIRE_PLAN=on (or off) overrides the file,
   so it can be switched without a new deploy.
-  Accounts given the member plan by hand (npm run admin -- set-plan) and
-  accounts on the School Plan always have access.
+  Accounts given the member plan by hand (npm run admin -- set-plan)
+  always have access. That is how a school that enquired gets access.
 
 contactEmail (empty by default): the address the "Contact us" buttons on
   the Pricing page write to. While it is empty, the Pricing page says
@@ -238,8 +243,10 @@ Saving: every change is saved to the server within a second ("Saved" at
 the top right). If the same account was changed on another device first,
 ChoiceLab loads that version and says so.
 Sessions last 30 days for adults and 7 days for students.
-Not built yet: password reset by email (use the admin tool below),
-deleting an account from the app, one student shared between a
+Forgot password: "Reset it by email" on the Log in page sends a link that
+works once, for 1 hour (needs Resend, see "Email (Resend)"). Without
+Resend, use the admin tool below.
+Not built yet: deleting an account from the app, one student shared between a
 parent's account and a teacher's account (today each account has its own
 students), QR codes.
 Children's data: before real families sign up, check the rules that apply
@@ -268,8 +275,45 @@ database address).
 Admin tools (Railway: `railway ssh` into the service, then):
   npm run admin -- list                      accounts and their students
   npm run admin -- reset-password <email>    prints a temporary password
-  npm run admin -- set-plan <email> member   unlocks members-only previews
+  npm run admin -- set-plan <email> member   full access, without paying
+                                             (members-only previews, and
+                                             everything when requirePlan is on)
+  npm run admin -- enquiries                 School Plan enquiries waiting for
+                                             a reply (enquiries all: every one)
+  npm run admin -- answered <number>         marks enquiry #<number> answered
   npm run admin -- seed                      copies the scenarios again now
+School Plan enquiries: the Railway log says "New School Plan enquiry" each
+time one arrives. With Resend set up, each one is also emailed to EMAIL_TO
+(replying goes straight to the school) and the school gets a short
+thank-you email. To give a school access, have the teacher create an account, then
+set-plan their email to member.
+
+Email (Resend)
+--------------
+ChoiceLab sends four emails, through Resend (resend.com):
+  - a password reset link ("Forgot your password?" on the Log in page),
+    which works once, for 1 hour;
+  - "Your ChoiceLab password was changed", after a reset;
+  - each School Plan enquiry, to your inbox (EMAIL_TO);
+  - a short thank-you to the school that enquired.
+Receipts and trial reminders come from Stripe (Stripe -> Settings ->
+Billing -> Subscriptions and emails).
+Setting it up:
+1. In Resend: Domains -> Add domain (for example yourdomain.com). Add the
+   DNS records it shows where you bought the domain, and wait until Resend
+   says Verified. Until then Resend only sends to your own address.
+2. Resend -> API Keys -> Create API key, with sending access. Copy it.
+3. In Railway, ChoiceRipple service -> Variables (you type these yourself):
+     RESEND_API_KEY   re_… from step 2
+     EMAIL_FROM       ChoiceLab <hello@yourdomain.com>  (a verified domain)
+     EMAIL_TO         your inbox, for School Plan enquiries
+   Optional: EMAIL_REPLY_TO, where replies go if not to EMAIL_FROM.
+4. Try it: Log in -> "Reset it by email" with your own account's email.
+   The link arrives within a minute (check spam the first time).
+Without RESEND_API_KEY and EMAIL_FROM nothing is emailed: the Log in page
+says to contact ChoiceLab about a forgotten password, and enquiries are
+only saved (npm run admin -- enquiries). If an email fails to send, the
+Railway log says "Email not sent" with Resend's reason.
 
 Payments (Stripe)
 -----------------
@@ -283,16 +327,18 @@ What people see:
   page and a last "One more step" page show them again. The card is taken
   at checkout and first charged when the trial ends. During the trial the
   parent has everything: adding students, assigning Labs, seeing progress.
-  School Plan, $249 a year (up to 25 students) or $499 a year (up to 50),
-  has no trial. The server won't add a 26th or 51st student. More than 50
-  students is still "Contact us".
+  School Plan: not sold through Stripe for now. The Pricing page shows
+  "Enquire about the School Plan" instead of prices (see Admin tools under
+  "Running on Railway" for reading enquiries). The server can still sell
+  it later: add STRIPE_PRICE_SCHOOL_25 and STRIPE_PRICE_SCHOOL_50 (yearly,
+  limited to 25 and 50 students), and put buttons back on the Pricing page.
   Signed-out visitors who pick a plan create an account first, then go on
   to Stripe. After paying, the Pricing page shows "Your plan" (trial end
   or renewal date and price) and a Manage billing button (Stripe's page
   for changing plan, updating the card, receipts and cancelling).
   While the requirePlan switch is off (the default), an account without a
   plan can still use everything, and paying only matters for the
-  members-only previews switch and the School Plan limit. Turn requirePlan
+  members-only previews switch. Turn requirePlan
   on (see Switches) when a plan should be needed after the trial.
 
 Setting it up (test mode first, nothing is charged):
@@ -300,8 +346,6 @@ Setting it up (test mode first, nothing is charged):
 2. Product catalog -> + Add product:
      "ChoiceLab Family Plan": two recurring prices, 4.99 USD monthly and
        49.99 USD yearly.
-     "ChoiceLab School Plan, 25 students": 249 USD yearly.
-     "ChoiceLab School Plan, 50 students": 499 USD yearly.
    Don't add a trial to the prices; ChoiceLab adds the 7 days itself.
    Keep the amounts the same as on the Pricing page (js/app.js, viewPricing
    and PLAN_INFO), because the page shows its own copy of the prices.
@@ -320,8 +364,6 @@ Setting it up (test mode first, nothing is charged):
      STRIPE_WEBHOOK_SECRET        from step 4
      STRIPE_PRICE_FAMILY_MONTHLY  price_… from step 2
      STRIPE_PRICE_FAMILY_YEARLY
-     STRIPE_PRICE_SCHOOL_25
-     STRIPE_PRICE_SCHOOL_50
    A plan whose price variable is missing is not offered. Without
    STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, payments are off and the
    Pricing page says sign-up opens when ChoiceLab launches.

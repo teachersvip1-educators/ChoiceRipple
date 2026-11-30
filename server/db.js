@@ -52,6 +52,27 @@ alter table accounts add column if not exists billing_renews_at timestamptz;
 alter table accounts add column if not exists billing_cancel_at_end boolean not null default false;
 alter table accounts add column if not exists billing_updated_at timestamptz;
 alter table accounts add column if not exists trial_used boolean not null default false;
+-- "Forgot your password?" links: only a hash of each link's token is kept
+create table if not exists password_resets (
+  token_hash text primary key,
+  account_id integer not null references accounts(id) on delete cascade,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+-- School Plan enquiries from the Pricing page
+create table if not exists enquiries (
+  id integer generated always as identity primary key,
+  name text not null,
+  email text not null,
+  school text not null,
+  role text not null default '',
+  students text not null default '',
+  message text not null default '',
+  account_id integer references accounts(id) on delete set null,
+  answered boolean not null default false,
+  created_at timestamptz not null default now()
+);
 create table if not exists scenarios (
   id text primary key,
   position integer not null,
