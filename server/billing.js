@@ -1,5 +1,5 @@
 /* Payments with Stripe. Stripe hosts the checkout page and the "Manage billing" page, so card
-   numbers never reach ChoiceLab. This file only keeps track of which plan each account has paid for.
+   numbers never reach ChoiceLabs. This file only keeps track of which plan each account has paid for.
 
    Railway variables (all set by you in Railway, never in the code):
      STRIPE_SECRET_KEY              sk_test_… while testing, sk_live_… for real payments

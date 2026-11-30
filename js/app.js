@@ -1,4 +1,4 @@
-/* ChoiceLab — app logic: profiles, student practice flow, parent and teacher progress. */
+/* ChoiceLabs — app logic: profiles, student practice flow, parent and teacher progress. */
 (function () {
   'use strict';
   var D = window.CRData, A = window.CRArt;
@@ -11,7 +11,7 @@
   /* Members-only previews: when on, a visitor who is not a paid member can open only the free previews. Off until accounts exist (or ?members=on to look at it). */
   var LOCKED = (!!CFG.membersOnlyPreviews || /[?&]members=on\b/.test(location.search)) && !CFG.paidMember;
   /* Where saved work lives.
-     static   no ChoiceLab server (the files opened directly, or a server without a database): sample data in this browser
+     static   no ChoiceLabs server (the files opened directly, or a server without a database): sample data in this browser
      demo     on the server, trying the demo: sample data in this browser
      guest    on the server, signed out
      adult    a parent or teacher account: everything is saved to the server
@@ -139,10 +139,10 @@
     return { v: 1, active: null, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], teacher: { name: '', role: 'Teacher' }, progress: {}, assigned: {} };
   }
 
-  /* ───────── accounts: talking to the ChoiceLab server ───────── */
+  /* ───────── accounts: talking to the ChoiceLabs server ───────── */
   var DEMO_KEY = 'choiceLab.demo';
   var sync = { version: 0, doc: '', prog: {}, me: '', busy: false, again: false, timer: 0, tries: 0, noteTimer: 0 };
-  var freshPins = {};        // PINs the server just made, shown to the adult until they close ChoiceLab
+  var freshPins = {};        // PINs the server just made, shown to the adult until they close ChoiceLabs
   function api(method, url, body, keep) {
     var o = { method: method, credentials: 'same-origin', headers: { 'X-ChoiceLab': '1' } };
     if (body !== undefined) {
@@ -276,7 +276,7 @@
       if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/student'); return; }
       formBusy(f, false, 'signInMsg', j.error || 'That didn’t work. Try again.');
       f.elements.pin.value = ''; f.elements.pin.focus();
-    }, function () { formBusy(f, false, 'signInMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { formBusy(f, false, 'signInMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
   function adultLogin(f) {
     var up = f.id === 'signupForm', el = f.elements, role = up ? (f.querySelector('input[name=role]:checked') || {}).value : '';
@@ -291,7 +291,7 @@
         return;
       }
       formBusy(f, false, 'acctMsg', j.error || 'That didn’t work. Try again.');
-    }, function () { formBusy(f, false, 'acctMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { formBusy(f, false, 'acctMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
   /* the account corner of the header, the demo bar and the footer line */
   function paintAccount() {
@@ -306,9 +306,9 @@
       bar.hidden = MODE !== 'demo';
       bar.innerHTML = MODE === 'demo' ? '<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
     }
-    if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLab account.'
+    if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
-      : 'ChoiceLab ' + (MODE === 'demo' ? 'demo' : 'prototype') + '. Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
+      : 'ChoiceLabs ' + (MODE === 'demo' ? 'demo' : 'prototype') + '. Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
   }
 
   /* ───────── payments (Stripe hosts the card pages) ───────── */
@@ -353,7 +353,7 @@
       if (btn) btn.disabled = false;
       payMsg(j.error || (j.status === 200 ? 'Stripe didn’t return a checkout page. Try again.'
         : 'That didn’t work (the server answered ' + j.status + '). Try again in a minute. If it keeps happening, check the Railway logs.'));
-    }, function () { billBusy = false; if (btn) btn.disabled = false; payMsg('ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { billBusy = false; if (btn) btn.disabled = false; payMsg('ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
   /* requirePlan is on and this account has no plan (or trial): adding students, assigning Labs and progress reports wait for one */
   function planLock() { return PLAN_REQ && MODE === 'adult' && !(WHO && WHO.paid); }
@@ -363,7 +363,7 @@
     return '<section class="panel planlock"><span class="planlock-icon" aria-hidden="true">' + ICON.lock + '</span><div>' +
       '<h2>' + head + '</h2>' +
       '<p>To ' + what + ', ' + (t ? 'start your free trial. You won’t be charged for ' + t + ' days, and you can cancel before then.' : 'choose a plan.') + (state && state.students.length ? ' Your students can still sign in and finish what’s already assigned.' : '') + '</p>' +
-      (PAY.length ? '<a class="btn primary" href="#/pricing">' + (t ? 'Start your free trial' : 'See plans') + ' ' + ICON.arrow + '</a>' : '<p class="hint">Contact ChoiceLab to get a plan.</p>') +
+      (PAY.length ? '<a class="btn primary" href="#/pricing">' + (t ? 'Start your free trial' : 'See plans') + ' ' + ICON.arrow + '</a>' : '<p class="hint">Contact ChoiceLabs to get a plan.</p>') +
     '</div></section>';
   }
   /* back from Stripe's checkout: ask the server to check it, then show the plan */
@@ -376,7 +376,7 @@
       WHO.billing = j.billing; WHO.paid = j.billing.paid;
       if (WHO.paid) LOCKED = false;
       done(j.done ? 'thanks' : 'pending');
-    }, function () { done('error:ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { done('error:ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
 
   /* ───────── helpers ───────── */
@@ -730,7 +730,7 @@
       var v = this.best(name || '');
       if (!v) return '';
       return this.score(v) >= 40 ? 'This is one of the natural-sounding voices on this device.'
-        : 'This device only has basic voices. For a natural voice, open ChoiceLab in Microsoft Edge or Google Chrome, or download an “Enhanced” voice in your iPhone, iPad or Mac settings (Accessibility → Spoken Content → Voices).';
+        : 'This device only has basic voices. For a natural voice, open ChoiceLabs in Microsoft Edge or Google Chrome, or download an “Enhanced” voice in your iPhone, iPad or Mac settings (Accessibility → Spoken Content → Voices).';
     },
     options: function (cur) {
       var self = this, vs = this.sorted(), rv = this.recVoices();
@@ -892,7 +892,7 @@
       '<section class="hero">' +
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For students and the adults who support them</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
-          '<p class="lede">ChoiceLab helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
+          '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="actions"><a class="btn primary" href="#/student">I’m a student</a><a class="btn ghost" href="#/parent">I’m a parent</a><a class="btn ghost" href="#/teacher">I’m a teacher</a>' +
             (MODE === 'guest' ? '<a class="btn quiet" href="#/demo">Try the demo</a>' : '') + '</div></div>' +
         '<div class="hero-stage"><div class="stage-bg">' + rings('live', 9) + '</div><aside class="hero-demo" aria-label="Sample practice">' +
@@ -1504,8 +1504,8 @@
       '<dl class="access"><div><dt>Access code</dt><dd>' + (st.code ? esc(st.code) : 'Saving…') + '</dd></div><div><dt>PIN</dt><dd>' + (p ? (shown ? esc(p) : '••••') : 'Hidden') + '</dd></div></dl>' +
       '<div class="actions">' + (p ? '<button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + shown + '">' + (shown ? 'Hide PIN' : 'Show PIN') + '</button>' : '') +
         '<button type="button" class="btn small ghost" data-act="pin-reset" data-sid="' + sid + '">' + (p ? 'Reset PIN' : 'Make a new PIN') + '</button></div>' +
-      '<p class="hint">' + (p ? 'Write this PIN down and give it to ' + fn + '. For safety, ChoiceLab keeps PINs scrambled, so once you close ChoiceLab it can’t show this one again. You can always make a new one.'
-        : 'For safety, ChoiceLab keeps PINs scrambled and can’t show an old one. Make a new PIN to see it; the old one stops working.') + '</p>' +
+      '<p class="hint">' + (p ? 'Write this PIN down and give it to ' + fn + '. For safety, ChoiceLabs keeps PINs scrambled, so once you close ChoiceLabs it can’t show this one again. You can always make a new one.'
+        : 'For safety, ChoiceLabs keeps PINs scrambled and can’t show an old one. Make a new PIN to see it; the old one stops working.') + '</p>' +
       (st.code ? '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(link) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN.</p>' : ''),
       !!p);
   }
@@ -1513,7 +1513,7 @@
   function viewAccount(kind, role) {
     var up = kind === 'signup', who = role === 'teacher' ? 'teacher' : role === 'parent' ? 'parent' : '';
     var help = MAIL ? ' <a href="#/forgot">Reset it by email</a>.'
-      : CFG.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(CFG.contactEmail) ? ' <a href="mailto:' + esc(CFG.contactEmail) + '">Email ChoiceLab</a> and we’ll reset it.' : ' Contact ChoiceLab and we’ll reset it.';
+      : CFG.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(CFG.contactEmail) ? ' <a href="mailto:' + esc(CFG.contactEmail) + '">Email ChoiceLabs</a> and we’ll reset it.' : ' Contact ChoiceLabs and we’ll reset it.';
     return '<div class="page narrow"><section class="panel center signin acct-page">' +
       '<p class="eyebrow">' + (who === 'teacher' ? 'Teachers' : who === 'parent' ? 'Parents' : 'Parents and teachers') + '</p>' +
       '<h1>' + (up ? 'Create your account' : 'Log in') + '</h1>' +
@@ -1536,7 +1536,7 @@
         (up ? '<p class="hint">At least 8 characters.</p>' : '') +
         '<p id="acctMsg" class="voice-status" role="alert"></p>' +
         '<button class="btn primary big block" type="submit">' + (up ? 'Create account ' : 'Log in ') + ICON.arrow + '</button></form>' +
-      '<p class="hint">' + (up ? 'Already have an account? <a href="#/login">Log in</a>' : 'New to ChoiceLab? <a href="#/signup">Create an account</a>') + '</p>' +
+      '<p class="hint">' + (up ? 'Already have an account? <a href="#/login">Log in</a>' : 'New to ChoiceLabs? <a href="#/signup">Create an account</a>') + '</p>' +
       (up ? '' : '<p class="hint">Forgot your password?' + help + '</p>') +
       '<div class="demo-box"><h2>Just looking?</h2><p>Try the demo: sample students, a sample class and every scenario. No account needed. It’s saved only in this browser.</p>' +
         (MODE === 'demo' ? '<a class="btn ghost" href="#/">Back to the demo</a>' : '<a class="btn ghost" href="#/demo">Try the demo</a>') + '</div>' +
@@ -1676,7 +1676,7 @@
     var b = billingOf(), has = !!b.paid, cur = has ? b.plan : '';
     var anyPay = PAY.length > 0 && (MODE === 'guest' || MODE === 'adult');
     var btn = function (plan, label, cls) { return '<button type="button" class="btn ' + cls + '" data-act="subscribe" data-plan="' + plan + '">' + label + '</button>'; };
-    var soon = '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>';
+    var soon = '<p class="hint plan-soon">Sign-up opens when ChoiceLabs launches.</p>';
     var manage = b.manage ? '<button type="button" class="btn ghost" data-act="billing-portal">Manage billing</button>' : '';
     var switchNote = manage ? '<p class="hint plan-soon">To change plans, use Manage billing above.</p>' : '';
     /* the plan this account has now */
@@ -1699,9 +1699,9 @@
     if (sub === 'go' && MODE === 'adult' && !has && payOpen(arg)) {
       next = '<section class="panel paynext big"><p class="eyebrow">One more step</p><h2>' + PLAN_INFO[arg].name + '</h2><p>' + payTerms(arg) + '</p>' +
         btn(arg, trialFor(arg) ? 'Continue to start your free trial' : 'Continue to payment', 'primary big') +
-        '<p class="hint">You’ll add a card on Stripe’s secure page. ChoiceLab never sees your card number.</p></section>';
+        '<p class="hint">You’ll add a card on Stripe’s secure page. ChoiceLabs never sees your card number.</p></section>';
     }
-    var banner = bn === 'thanks' ? '<p class="banner">' + ICON.check + ' You’re all set. Thank you for joining ChoiceLab!</p>'
+    var banner = bn === 'thanks' ? '<p class="banner">' + ICON.check + ' You’re all set. Thank you for joining ChoiceLabs!</p>'
       : bn === 'pending' ? '<p class="banner note">Stripe is still finishing your sign-up. Refresh this page in a minute to see your plan.</p>'
       : bn.indexOf('error:') === 0 ? '<p class="banner note">' + esc(bn.slice(6)) + '</p>' : '';
     /* Family Plan: a free trial, then monthly or yearly */
@@ -1713,14 +1713,14 @@
       return '<div class="payopt"><p class="payopt-head">' + (PLAN_INFO[pl].per === 'month' ? 'Monthly' : 'Yearly') + '</p><p class="payopt-terms">' + payTerms(pl) + '</p>' +
         btn(pl, t ? 'Start ' + t + '-day free trial' : 'Subscribe', 'primary block') + '</div>';
     }).join('') + '</div>';
-    else famEnd = ok ? contact('ChoiceLab Family Plan', 'Contact us to get started', 'btn primary block') : soon;
+    else famEnd = ok ? contact('ChoiceLabs Family Plan', 'Contact us to get started', 'btn primary block') : soon;
     /* School Plan: by enquiry, while school pricing is being worked out */
     var schEnd = cur === 'school-25' || cur === 'school-50' ? '<p class="plan-mine">' + ICON.check + ' Your plan</p>'
       : HAS_DB ? '<a class="btn primary block" href="#/enquire">Enquire about the School Plan ' + ICON.arrow + '</a>'
-      : ok ? contact('ChoiceLab School Plan', 'Enquire about the School Plan', 'btn primary block') : soon;
+      : ok ? contact('ChoiceLabs School Plan', 'Enquire about the School Plan', 'btn primary block') : soon;
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '</div>' +
-      '<section class="phead"><p class="eyebrow">ChoiceLab</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
+      '<section class="phead"><p class="eyebrow">ChoiceLabs</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
       banner +
       (note ? '<p class="banner">' + ICON.lock + ' Previews of the full library are for members. The free previews are on the <a href="#/">home page</a>.</p>' : '') +
       '<p id="payMsg" class="voice-status" role="alert"></p>' +
@@ -1737,8 +1737,8 @@
           '<ul class="plan-list">' + tick('Teacher view with classes and groups') + tick('Assign to a class, a group or one student') + tick('See how the class is choosing') + tick('Student sign-in with access codes and PINs') + '</ul>' +
           schEnd + '</article>' +
       '</div>' +
-      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLab never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLab account first.' : '') + ' The School Plan is by enquiry; nothing is charged for it here.'
-        : 'ChoiceLab is still a prototype. Nothing can be bought here yet and no payment is taken.') + '</p>' +
+      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLabs never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLabs account first.' : '') + ' The School Plan is by enquiry; nothing is charged for it here.'
+        : 'ChoiceLabs is still a prototype. Nothing can be bought here yet and no payment is taken.') + '</p>' +
     '</div>';
   }
 
@@ -1748,15 +1748,15 @@
     var sent = forgotSent; forgotSent = '';
     return '<div class="page narrow"><section class="panel center signin acct-page">' +
       '<p class="eyebrow">Parents and teachers</p>' +
-      (sent ? '<h1>Check your email</h1><p class="lede">If there’s a ChoiceLab account for <strong>' + esc(sent) + '</strong>, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>' +
+      (sent ? '<h1>Check your email</h1><p class="lede">If there’s a ChoiceLabs account for <strong>' + esc(sent) + '</strong>, we’ve sent it a link to choose a new password. The link works for 1 hour.</p>' +
           '<p class="hint">Nothing there after a few minutes? Check your spam or junk folder, or <a href="#/forgot">try again</a>.</p><p><a class="btn ghost" href="#/login">Back to Log in</a></p>'
         : '<h1>Forgot your password?</h1>' +
-          (MAIL ? '<p class="lede">Type the email you use for ChoiceLab. We’ll send you a link to choose a new password.</p>' +
+          (MAIL ? '<p class="lede">Type the email you use for ChoiceLabs. We’ll send you a link to choose a new password.</p>' +
             '<form id="forgotForm" class="signin-form acct-form" novalidate>' +
               '<label class="field"><span>Email</span><input name="email" type="email" maxlength="200" required autocomplete="email" spellcheck="false" autocapitalize="off"></label>' +
               '<p id="forgotMsg" class="voice-status" role="alert"></p>' +
               '<button class="btn primary big block" type="submit">Send me a link ' + ICON.arrow + '</button></form>'
-            : '<p class="lede">Contact ChoiceLab and we’ll reset it for you.</p>') +
+            : '<p class="lede">Contact ChoiceLabs and we’ll reset it for you.</p>') +
           '<p class="hint"><a href="#/login">Back to Log in</a></p>') +
     '</section></div>';
   }
@@ -1783,7 +1783,7 @@
     api('POST', '/api/password/forgot', { email: email }).then(function (j) {
       if (j.status === 200) { forgotSent = email; render(); return; }
       formBusy(f, false, 'forgotMsg', j.error || 'That didn’t work. Try again.');
-    }, function () { formBusy(f, false, 'forgotMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { formBusy(f, false, 'forgotMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
   function sendReset(f) {
     var pw = f.elements.password.value, again = f.elements.again.value;
@@ -1799,10 +1799,10 @@
       }
       if (j.status === 400 && /expired|used/.test(j.error || '')) { try { sessionStorage.removeItem('choiceLab.reset'); } catch (e) { /* no storage */ } resetToken = ''; render(); return; }
       formBusy(f, false, 'resetMsg', j.error || 'That didn’t work. Try again.');
-    }, function () { formBusy(f, false, 'resetMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { formBusy(f, false, 'resetMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
 
-  /* School Plan enquiries: saved on the server for ChoiceLab to answer */
+  /* School Plan enquiries: saved on the server for ChoiceLabs to answer */
   var enquirySent = '';
   function viewEnquire() {
     if (!HAS_DB) { location.replace('#/pricing'); return null; }
@@ -1837,7 +1837,7 @@
     api('POST', '/api/enquiries', body).then(function (j) {
       if (j.status === 200) { enquirySent = body.email; render(); return; }
       formBusy(f, false, 'enqMsg', j.error || 'That didn’t send. Try again.');
-    }, function () { formBusy(f, false, 'enqMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
+    }, function () { formBusy(f, false, 'enqMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
   }
 
   /* ───────── light and dark view ───────── */
@@ -2035,7 +2035,7 @@
       case 'reset':
         if (live() || MODE === 'guest') return;
         ask({
-          title: 'Reset ChoiceLab to the sample data?',
+          title: 'Reset ChoiceLabs to the sample data?',
           body: 'This clears every profile, class and all progress saved in this browser.',
           ok: 'Reset',
           then: function () { state = migrate(seed()); save(); play = null; sessionDone = []; go('#/'); }
@@ -2209,7 +2209,7 @@
       '<p><a class="btn primary" download="lines.json" href="data:application/json;charset=utf-8,' + encodeURIComponent(json) + '">Download lines.json</a></p><pre id="voiceLines" style="white-space:pre-wrap">' + esc(json) + '</pre></div>';
     return;
   }
-  /* start: find out whether ChoiceLab is running on its server, and who is signed in */
+  /* start: find out whether ChoiceLabs is running on its server, and who is signed in */
   function boot() {
     var started = false, demo = false;
     try { demo = localStorage.getItem(DEMO_KEY) === '1'; } catch (e) { /* no storage */ }

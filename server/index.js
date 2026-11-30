@@ -1,4 +1,4 @@
-/* ChoiceLab server: serves the app, keeps parent and teacher accounts, student sign-in with an
+/* ChoiceLabs server: serves the app, keeps parent and teacher accounts, student sign-in with an
    access code and PIN, everyone's saved work, and the scenarios, in Postgres.
 
    Accounts: each parent or teacher account has one workspace (its students, classes and
@@ -303,7 +303,7 @@ app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
   }
   if (out.limit) {
     return res.status(403).json(Object.assign({ error: 'Your School Plan covers up to ' + out.limit + ' students, so that student wasn’t added.' +
-      (out.limit < 50 ? ' The 50-student plan is under Pricing → Manage billing.' : ' For more students, contact ChoiceLab.'), limit: out.limit }, await fullState(db.q, w.accountId)));
+      (out.limit < 50 ? ' The 50-student plan is under Pricing → Manage billing.' : ' For more students, contact ChoiceLabs.'), limit: out.limit }, await fullState(db.q, w.accountId)));
   }
   res.json(out);
 }));
@@ -333,7 +333,7 @@ app.put('/api/me', needDb, studentOnly, h(async (req, res) => {
 /* "Forgot your password?": email a one-time link. The answer is the same whether or not the
    account exists, and the email goes out after answering, so no one can test which emails have accounts. */
 app.post('/api/password/forgot', needDb, h(async (req, res) => {
-  if (!mail.on()) return fail(res, 503, 'Password reset by email isn’t set up yet. Contact ChoiceLab and we’ll reset it.');
+  if (!mail.on()) return fail(res, 503, 'Password reset by email isn’t set up yet. Contact ChoiceLabs and we’ll reset it.');
   if (!forgotLimit(req.ip)) return fail(res, 429, 'Too many tries from here. Try again in an hour.');
   const email = str((req.body || {}).email, 200).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, 'Please type a valid email address.');
@@ -446,7 +446,7 @@ async function start() {
   }
   return new Promise(resolve => {
     const srv = app.listen(PORT, () => {
-      console.log('ChoiceLab is running on port ' + PORT + (db ? ' with a ' + db.kind + ' database' : ' as the demo only (no database)'));
+      console.log('ChoiceLabs is running on port ' + PORT + (db ? ' with a ' + db.kind + ' database' : ' as the demo only (no database)'));
       if (db && require.main === module) billing.selfCheck().catch(e => console.error('Stripe check failed:', e.message));
       resolve(srv);
     });
@@ -458,6 +458,6 @@ if (require.main === module) {
   process.on('unhandledRejection', e => console.error('Unhandled error:', e));
   process.on('uncaughtException', e => console.error('Uncaught error:', e));
 }
-if (require.main === module) start().catch(e => { console.error('ChoiceLab could not start:', e); process.exit(1); });
+if (require.main === module) start().catch(e => { console.error('ChoiceLabs could not start:', e); process.exit(1); });
 
 module.exports = { app, start, getDb: () => db };

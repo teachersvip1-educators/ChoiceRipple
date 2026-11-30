@@ -1,4 +1,4 @@
-ChoiceLab
+ChoiceLabs
 =========
 A practice app for students and the adults who support them. Students
 practice real-life situations, choose how they would respond, see what could
@@ -44,8 +44,13 @@ server/auth.js      Passwords, PINs, sessions, limits on wrong tries
 server/admin.js     Account tools for a terminal (see below)
 server/billing.js   Payments with Stripe (see "Payments (Stripe)" below)
 server/email.js     Email through Resend (see "Email (Resend)" below)
-img/                The ChoiceLab logo: the header mark, browser icons, and the
-                    picture shown when a link to the site is shared
+img/                The ChoiceLabs logo: the header mark, browser icons, the
+                    picture shown when a link to the site is shared, and
+                    transparent versions for other uses:
+                      choicelabs-logo-transparent.png          on dark backgrounds
+                      choicelabs-logo-transparent-light-bg.png on light backgrounds
+                      choicelabs-mark-transparent(-light-bg).png  the mark alone
+                    (the lettering in the logo image still reads "ChoiceLab")
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 
@@ -217,7 +222,7 @@ Teacher views. Only on the real site with accounts.
 
 contactEmail (empty by default): the address the "Contact us" buttons on
   the Pricing page write to. While it is empty, the Pricing page says
-  sign-up opens when ChoiceLab launches.
+  sign-up opens when ChoiceLabs launches.
 
 Accounts and sign-in (the real site)
 ------------------------------------
@@ -241,7 +246,7 @@ On a shared device, adults can still tap "Open <name>'s practice" on a
 profile to let a student practice while the adult is logged in.
 Saving: every change is saved to the server within a second ("Saved" at
 the top right). If the same account was changed on another device first,
-ChoiceLab loads that version and says so.
+ChoiceLabs loads that version and says so.
 Sessions last 30 days for adults and 7 days for students.
 Forgot password: "Reset it by email" on the Log in page sends a link that
 works once, for 1 hour (needs Resend, see "Email (Resend)"). Without
@@ -262,7 +267,7 @@ Running on Railway
    (Railway offers it as a reference to the Postgres service.)
 4. Settings -> Networking -> Generate Domain, for the site's web address.
 5. Deploy. The log should say "Scenarios in the database: 48 (48 added …)"
-   and "ChoiceLab is running … with a postgres database".
+   and "ChoiceLabs is running … with a postgres database".
 On every start the server creates its tables if they are missing and
 copies the 48 scenarios from the content files into the database table
 `scenarios`; the app then loads them from the database. Changing a
@@ -290,10 +295,10 @@ set-plan their email to member.
 
 Email (Resend)
 --------------
-ChoiceLab sends four emails, through Resend (resend.com):
+ChoiceLabs sends four emails, through Resend (resend.com):
   - a password reset link ("Forgot your password?" on the Log in page),
     which works once, for 1 hour;
-  - "Your ChoiceLab password was changed", after a reset;
+  - "Your ChoiceLabs password was changed", after a reset;
   - each School Plan enquiry, to your inbox (EMAIL_TO);
   - a short thank-you to the school that enquired.
 Receipts and trial reminders come from Stripe (Stripe -> Settings ->
@@ -305,20 +310,20 @@ Setting it up:
 2. Resend -> API Keys -> Create API key, with sending access. Copy it.
 3. In Railway, ChoiceRipple service -> Variables (you type these yourself):
      RESEND_API_KEY   re_… from step 2
-     EMAIL_FROM       ChoiceLab <hello@yourdomain.com>  (a verified domain)
+     EMAIL_FROM       ChoiceLabs <hello@yourdomain.com>  (a verified domain)
      EMAIL_TO         your inbox, for School Plan enquiries
    Optional: EMAIL_REPLY_TO, where replies go if not to EMAIL_FROM.
 4. Try it: Log in -> "Reset it by email" with your own account's email.
    The link arrives within a minute (check spam the first time).
 Without RESEND_API_KEY and EMAIL_FROM nothing is emailed: the Log in page
-says to contact ChoiceLab about a forgotten password, and enquiries are
+says to contact ChoiceLabs about a forgotten password, and enquiries are
 only saved (npm run admin -- enquiries). If an email fails to send, the
 Railway log says "Email not sent" with Resend's reason.
 
 Payments (Stripe)
 -----------------
 Stripe hosts the checkout page and the "Manage billing" page, so card
-numbers never reach ChoiceLab. The server keeps only which plan each
+numbers never reach ChoiceLabs. The server keeps only which plan each
 account has, its status and its next charge date.
 What people see:
   Family Plan, $4.99 a month or $49.99 a year, starts with a 7-day free
@@ -344,9 +349,9 @@ What people see:
 Setting it up (test mode first, nothing is charged):
 1. Create a Stripe account. Stay in Test mode (the switch at the top).
 2. Product catalog -> + Add product:
-     "ChoiceLab Family Plan": two recurring prices, 4.99 USD monthly and
+     "ChoiceLabs Family Plan": two recurring prices, 4.99 USD monthly and
        49.99 USD yearly.
-   Don't add a trial to the prices; ChoiceLab adds the 7 days itself.
+   Don't add a trial to the prices; ChoiceLabs adds the 7 days itself.
    Keep the amounts the same as on the Pricing page (js/app.js, viewPricing
    and PLAN_INFO), because the page shows its own copy of the prices.
    Copy each price's ID (it starts with price_).
@@ -366,7 +371,7 @@ Setting it up (test mode first, nothing is charged):
      STRIPE_PRICE_FAMILY_YEARLY
    A plan whose price variable is missing is not offered. Without
    STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, payments are off and the
-   Pricing page says sign-up opens when ChoiceLab launches.
+   Pricing page says sign-up opens when ChoiceLabs launches.
    Optional: FAMILY_TRIAL_DAYS (default 7; 0 turns the trial off),
    STRIPE_TAX=on (Stripe Tax adds sales tax at checkout; set up Stripe Tax
    first), PUBLIC_URL (if Stripe should send people back to a different
@@ -455,5 +460,5 @@ Notes
 * The project folder, the GitHub repository and the saved-data key keep
   the earlier working name (ChoiceRipple), so existing links and saved
   progress keep working.
-* The first ChoiceLab prototype is untouched in
+* The first ChoiceLabs prototype is untouched in
   ..\ChoiceLab_Prototype_Download\

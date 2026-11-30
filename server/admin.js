@@ -1,4 +1,4 @@
-/* Looking after accounts from a terminal (on Railway: `railway ssh` into the ChoiceLab service first).
+/* Looking after accounts from a terminal (on Railway: `railway ssh` into the ChoiceLabs service first).
      npm run admin -- list                         accounts, with how many students each has
      npm run admin -- reset-password <email>       makes a new temporary password and prints it
      npm run admin -- set-plan <email> member      turns on members-only previews for that account (or: free)

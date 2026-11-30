@@ -1,4 +1,4 @@
-/* ChoiceLab switches. Change a value, save this file, and reload the page. */
+/* ChoiceLabs switches. Change a value, save this file, and reload the page. */
 window.CRConfig = {
   /* Student access codes and PINs in the demo and the no-server version.
      (On the real site, with accounts, students always sign in with their code and PIN.)

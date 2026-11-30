@@ -145,7 +145,7 @@ async function openLite(dir) {
 async function open() {
   if (process.env.DATABASE_URL) return openPg(process.env.DATABASE_URL);
   if (process.env.RAILWAY_ENVIRONMENT || process.env.RAILWAY_PROJECT_ID) {
-    console.warn('\n*** No DATABASE_URL. Add a Postgres service on Railway and a DATABASE_URL variable that points to it.\n*** Until then ChoiceLab runs as the demo only: no accounts, nothing saved on the server.\n');
+    console.warn('\n*** No DATABASE_URL. Add a Postgres service on Railway and a DATABASE_URL variable that points to it.\n*** Until then ChoiceLabs runs as the demo only: no accounts, nothing saved on the server.\n');
     return null;
   }
   const mode = process.env.LOCAL_DB || '';

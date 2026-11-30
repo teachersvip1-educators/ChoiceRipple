@@ -61,7 +61,7 @@ async function script(db) {
   const rows = await db.q('select id, data, wording from scenarios where active order by position, id');
   const list = rows.map(r => r.data), wording = {};
   rows.forEach(r => { if (r.wording && Object.keys(r.wording).length) wording[r.id] = r.wording; });
-  return '/* ChoiceLab scenarios, from the database (' + rows.length + '). */\nCRData.load(' + JSON.stringify(list) + ',\n' + JSON.stringify(wording) + ');\n';
+  return '/* ChoiceLabs scenarios, from the database (' + rows.length + '). */\nCRData.load(' + JSON.stringify(list) + ',\n' + JSON.stringify(wording) + ');\n';
 }
 
 module.exports = { readFiles, seed, script };

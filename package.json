@@ -2,7 +2,7 @@
   "name": "choicelab",
   "version": "1.0.0",
   "private": true,
-  "description": "ChoiceLab: real-life practice for students, with parent and teacher accounts",
+  "description": "ChoiceLabs: real-life practice for students, with parent and teacher accounts",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

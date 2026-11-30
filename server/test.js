@@ -12,7 +12,7 @@ Object.assign(process.env, {
 delete process.env.FAMILY_TRIAL_DAYS;
 delete process.env.REQUIRE_PLAN;
 /* email: a pretend Resend that keeps what would have been sent */
-Object.assign(process.env, { RESEND_API_KEY: 're_pretend', EMAIL_FROM: 'ChoiceLab <hello@example.test>', EMAIL_TO: 'owner@example.test' });
+Object.assign(process.env, { RESEND_API_KEY: 're_pretend', EMAIL_FROM: 'ChoiceLabs <hello@example.test>', EMAIL_TO: 'owner@example.test' });
 delete process.env.EMAIL_REPLY_TO;
 const sent = [];
 require('./email').useSender(async m => { sent.push(m); return { id: 'email_' + sent.length }; });
@@ -85,7 +85,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await anon('GET', '/server/index.js');
     ok(r.status === 404, 'server code is not served');
     r = await anon('POST', '/api/login', { email: 'a@b.co', password: 'x' }, { 'X-ChoiceLab': '' });
-    ok(r.status === 403, 'a change without the ChoiceLab header is refused');
+    ok(r.status === 403, 'a change without the ChoiceLabs header is refused');
 
     r = await parent('POST', '/api/signup', { name: 'Pat Parent', email: 'Pat@Example.test', password: 'short', role: 'parent' });
     ok(r.status === 400, 'a password under 8 characters is refused');
@@ -169,7 +169,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await payer('GET', '/api/me');
     ok(r.json.who.billing.paid === false && r.json.who.billing.trialDays === 7, 'a new parent has no plan yet and can have the free trial');
     r = await payer('POST', '/api/billing/checkout', { plan: 'family-monthly' }, { 'X-ChoiceLab': '' });
-    ok(r.status === 403, 'checkout without the ChoiceLab header is refused');
+    ok(r.status === 403, 'checkout without the ChoiceLabs header is refused');
     r = await payer('POST', '/api/billing/checkout', { plan: 'gold' });
     ok(r.status === 400, 'an unknown plan is refused');
     r = await payer('POST', '/api/billing/checkout', { plan: 'family-monthly' });
@@ -197,7 +197,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     /* Stripe's webhook */
     ok(await hook('customer.subscription.updated', fake.subs.sub_fam, 'whsec_wrong') === 400, 'a webhook with a wrong signature is refused');
     sub('sub_fam', cust, 'price_fm', 'active', { metadata: { account_id: String(payerId) } });
-    ok(await hook('customer.subscription.updated', fake.subs.sub_fam) === 200, 'a signed webhook is accepted (it needs no ChoiceLab header)');
+    ok(await hook('customer.subscription.updated', fake.subs.sub_fam) === 200, 'a signed webhook is accepted (it needs no ChoiceLabs header)');
     r = await payer('GET', '/api/me');
     ok(r.json.who.billing.status === 'active' && r.json.who.paid === true, 'after the trial, the paid plan shows as active');
     r = await payer('POST', '/api/billing/portal');
@@ -283,7 +283,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
       'the enquiry is saved, and one filled in by a robot is quietly dropped');
     await pause(100);
     const alert = mailTo('owner@example.test', /New School Plan enquiry: Oak Middle/)[0];
-    ok(alert && alert.reply_to === 'rivera@example.test' && /Pilot in the spring\?/.test(alert.text) && alert.from === 'ChoiceLab <hello@example.test>',
+    ok(alert && alert.reply_to === 'rivera@example.test' && /Pilot in the spring\?/.test(alert.text) && alert.from === 'ChoiceLabs <hello@example.test>',
       'the enquiry is emailed to EMAIL_TO, and replying goes straight to the school');
     ok(mailTo('rivera@example.test', /School Plan enquiry/).length === 1 && !mailTo('bot@example.test').length, 'the school gets a thank-you email; the robot gets nothing');
 
@@ -297,7 +297,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.status === 200 && sent.length === 0, 'an email with no account gets the same answer, and nothing is sent');
     r = await lost('POST', '/api/password/forgot', { email: 'Paula@Example.test' });
     await pause(150);
-    const resetMail = mailTo('paula@example.test', /Reset your ChoiceLab password/)[0];
+    const resetMail = mailTo('paula@example.test', /Reset your ChoiceLabs password/)[0];
     const link = resetMail && (resetMail.text.match(/#\/reset\/([A-Za-z0-9_-]{20,})/) || [])[1];
     ok(r.status === 200 && !!link && /http:\/\/127\.0\.0\.1:\d+\/#\/reset\//.test(resetMail.text), 'the account’s owner is emailed a reset link to this site');
     ok((await getDb().q('select token_hash from password_resets'))[0].token_hash !== link, 'only a hash of the link is stored');

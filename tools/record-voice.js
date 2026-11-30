@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Records every sentence ChoiceLab reads aloud with one ElevenLabs voice, once, and saves the
+/* Records every sentence ChoiceLabs reads aloud with one ElevenLabs voice, once, and saves the
    sound files and word timings in audio/<voice>/. The app then plays them instead of the
    device's voice, and lights up each word as it is said.
 
@@ -179,7 +179,7 @@ async function main() {
   if (stop) console.error('Stopped: ' + stop.message);
   if (Object.keys(clips).length) {
     writeVoice({ id, name, about, ready: true });
-    console.log('"' + name + '" is now offered in ChoiceLab\'s voice lists.' + (all - done > 0 ? ' ' + (all - done) + ' sentences still use the device voice until they are recorded.' : ''));
+    console.log('"' + name + '" is now offered in ChoiceLabs\' voice lists.' + (all - done > 0 ? ' ' + (all - done) + ' sentences still use the device voice until they are recorded.' : ''));
   }
   console.log('');
 }

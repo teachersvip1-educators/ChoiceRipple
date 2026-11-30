@@ -1,4 +1,4 @@
-/* ChoiceLab — grade-level wording, part 4: prayer and patience, forgiveness and grace, identity and purpose.
+/* ChoiceLabs — grade-level wording, part 4: prayer and patience, forgiveness and grace, identity and purpose.
    For each scenario: `upper` = Grades 3–5, `early` = K–2. Middle school uses the wording in data-faith.js. */
 CRData.addLevels({
 

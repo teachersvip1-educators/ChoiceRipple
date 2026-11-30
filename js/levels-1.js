@@ -1,4 +1,4 @@
-/* ChoiceLab — grade-level wording, part 1: bullying, conflict, friendship.
+/* ChoiceLabs — grade-level wording, part 1: bullying, conflict, friendship.
    For each scenario: `upper` = Grades 3–5, `early` = K–2. Middle school uses the wording in data.js. */
 CRData.addLevels({
   heated: {

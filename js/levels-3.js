@@ -1,4 +1,4 @@
-/* ChoiceLab — grade-level wording, part 3: communication, safety, fear and trusting God.
+/* ChoiceLabs — grade-level wording, part 3: communication, safety, fear and trusting God.
    For each scenario: `upper` = Grades 3–5, `early` = K–2. Middle school uses the wording in data.js / data-faith.js. */
 CRData.addLevels({
   /* ───────── Communication ───────── */

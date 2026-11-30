@@ -1,4 +1,4 @@
-/* ChoiceLab — “midnight”: the original prototype’s look (deep navy, violet, cyan, glass), finished properly.
+/* ChoiceLabs — “midnight”: the original prototype’s look (deep navy, violet, cyan, glass), finished properly.
    Phone-first, single dark theme. Display: Bricolage Grotesque · Text: Atkinson Hyperlegible Next (system fallbacks offline). */
 @property --p { syntax: "<number>"; inherits: true; initial-value: 0; }
 :root {
@@ -1166,6 +1166,6 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 .enquire .field em { font-style: normal; color: var(--muted); font-weight: 600; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 
-/* the ChoiceLab logo mark in the header (img/mark-96.png, on the logo's own navy) */
+/* the ChoiceLabs logo mark in the header (img/mark-96.png, on the logo's own navy) */
 .brand-mark { background: #02062b; overflow: hidden; box-shadow: 0 0 0 1px rgba(145, 111, 255, .35), 0 6px 22px -6px rgba(120, 95, 255, .55); }
 .brand-mark img { width: 100%; height: 100%; display: block; }
