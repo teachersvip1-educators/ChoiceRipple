@@ -1,10 +1,46 @@
 /* npm test: starts the server with a throwaway in-memory database and walks through sign-up,
-   saving, student sign-in with a code and PIN, lockouts and the scenarios. */
+   saving, student sign-in with a code and PIN, lockouts, the scenarios, and payments (with a
+   pretend Stripe, so nothing goes over the internet and no keys are needed). */
 'use strict';
 process.env.LOCAL_DB = 'memory';
 process.env.PORT = process.env.TEST_PORT || '8799';
+/* made-up test values: the pretend Stripe below never calls Stripe */
+Object.assign(process.env, {
+  STRIPE_SECRET_KEY: 'sk_test_pretend', STRIPE_WEBHOOK_SECRET: 'whsec_pretend',
+  STRIPE_PRICE_FAMILY_MONTHLY: 'price_fm', STRIPE_PRICE_FAMILY_YEARLY: 'price_fy', STRIPE_PRICE_SCHOOL_25: 'price_s25', STRIPE_PRICE_SCHOOL_50: 'price_s50'
+});
+delete process.env.FAMILY_TRIAL_DAYS;
+delete process.env.REQUIRE_PLAN;
 const assert = require('assert');
 const { start, getDb } = require('./index');
+const billing = require('./billing');
+
+/* a pretend Stripe: remembers what it was asked, and holds subscriptions the tests set up */
+let seq = 0;
+const fake = {
+  made: [], subs: {}, sessions: {},
+  customers: { create: async p => ({ id: 'cus_' + (++seq), email: p.email }) },
+  checkout: { sessions: {
+    create: async p => { const id = 'cs_test_' + (++seq) + 'abcdef'; fake.made.push(p); fake.sessions[id] = Object.assign({ id, url: 'https://checkout.stripe.test/' + id, status: 'open' }, p); return fake.sessions[id]; },
+    retrieve: async id => fake.sessions[id]
+  } },
+  billingPortal: { sessions: { create: async p => ({ url: 'https://billing.stripe.test/' + p.customer }) } },
+  subscriptions: { retrieve: async id => fake.subs[id] },
+  webhooks: new (require('stripe'))('sk_test_pretend').webhooks
+};
+billing.useClient(fake);
+const DAY = 86400, now = () => Math.floor(Date.now() / 1000);
+function sub(id, customer, price, status, extra) {
+  fake.subs[id] = Object.assign({ id, customer, status, cancel_at_period_end: false, metadata: {}, items: { data: [{ price: { id: price }, current_period_end: now() + 30 * DAY }] } }, extra || {});
+  return fake.subs[id];
+}
+/* Stripe calling the webhook, signed the way Stripe signs it */
+async function hook(type, object, secret) {
+  const payload = JSON.stringify({ id: 'evt_' + (++seq), type, data: { object } });
+  const sig = fake.webhooks.generateTestHeaderString({ payload, secret: secret || process.env.STRIPE_WEBHOOK_SECRET });
+  const r = await fetch(BASE + '/api/stripe/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': sig }, body: payload });
+  return r.status;
+}
 
 const BASE = 'http://127.0.0.1:' + process.env.PORT;
 function client() {
@@ -114,6 +150,119 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await other('POST', '/api/logout');
     r = await other('POST', '/api/login', { email: 'TESS@example.test', password: 'test-pass-789' });
     ok(r.status === 200 && r.json.role === 'teacher', 'log in works, whatever the email’s capitals');
+
+    /* ───── payments ───── */
+    const payer = client(), school = client();
+    r = await anon('GET', '/api/me');
+    ok(r.json.pay.length === 4 && r.json.trialDays === 7, 'signed out: the four plans can be bought and the Family Plan has a 7-day trial');
+    r = await anon('POST', '/api/billing/checkout', { plan: 'family-monthly' });
+    ok(r.status === 401, 'checkout needs an account');
+    await payer('POST', '/api/signup', { name: 'Paula Payer', email: 'paula@example.test', password: 'test-pass-321', role: 'parent' });
+    const payerId = (await getDb().q("select id from accounts where email = 'paula@example.test'"))[0].id;
+    r = await payer('GET', '/api/me');
+    ok(r.json.who.billing.paid === false && r.json.who.billing.trialDays === 7, 'a new parent has no plan yet and can have the free trial');
+    r = await payer('POST', '/api/billing/checkout', { plan: 'family-monthly' }, { 'X-ChoiceLab': '' });
+    ok(r.status === 403, 'checkout without the ChoiceLab header is refused');
+    r = await payer('POST', '/api/billing/checkout', { plan: 'gold' });
+    ok(r.status === 400, 'an unknown plan is refused');
+    r = await payer('POST', '/api/billing/checkout', { plan: 'family-monthly' });
+    let made = fake.made[fake.made.length - 1];
+    ok(r.status === 200 && /^https:\/\/checkout\.stripe\.test\//.test(r.json.url), 'checkout returns Stripe’s checkout page');
+    ok(made.mode === 'subscription' && made.line_items[0].price === 'price_fm' && made.client_reference_id === String(payerId) && /^cus_/.test(made.customer),
+      'the checkout is a subscription to the monthly price, for this account’s Stripe customer');
+    ok(made.subscription_data.trial_period_days === 7 && made.payment_method_collection === 'always', 'the Family Plan checkout has the 7-day trial and asks for a card');
+    ok(/#\/pricing\/thanks\/\{CHECKOUT_SESSION_ID\}$/.test(made.success_url) && /#\/pricing$/.test(made.cancel_url), 'Stripe sends people back to the Pricing page');
+    const cust = made.customer, cs = r.json.url.split('/').pop();
+
+    /* the checkout finishes: a trialing subscription */
+    const trialEnd = now() + 7 * DAY;
+    sub('sub_fam', cust, 'price_fm', 'trialing', { trial_end: trialEnd, metadata: { account_id: String(payerId) } });
+    Object.assign(fake.sessions[cs], { status: 'complete', subscription: 'sub_fam', customer: cust });
+    r = await school('POST', '/api/signup', { name: 'Sam School', email: 'sam@example.test', password: 'test-pass-654', role: 'teacher' });
+    r = await school('POST', '/api/billing/confirm', { session: cs });
+    ok(r.status === 403, 'another account cannot claim someone else’s checkout');
+    r = await payer('POST', '/api/billing/confirm', { session: cs });
+    let bl = r.json.billing;
+    ok(r.status === 200 && bl.paid && bl.status === 'trialing' && bl.plan === 'family-monthly' && Math.abs(Date.parse(bl.renews) / 1000 - trialEnd) < 2,
+      'back from checkout: the trial is on, and the first charge date is the end of the trial');
+    ok(bl.trialDays === 0 && bl.manage === true, 'the trial can’t be used twice, and Manage billing is offered');
+
+    /* Stripe's webhook */
+    ok(await hook('customer.subscription.updated', fake.subs.sub_fam, 'whsec_wrong') === 400, 'a webhook with a wrong signature is refused');
+    sub('sub_fam', cust, 'price_fm', 'active', { metadata: { account_id: String(payerId) } });
+    ok(await hook('customer.subscription.updated', fake.subs.sub_fam) === 200, 'a signed webhook is accepted (it needs no ChoiceLab header)');
+    r = await payer('GET', '/api/me');
+    ok(r.json.who.billing.status === 'active' && r.json.who.paid === true, 'after the trial, the paid plan shows as active');
+    r = await payer('POST', '/api/billing/portal');
+    ok(r.status === 200 && r.json.url.indexOf(cust) > 0, 'Manage billing opens Stripe’s billing page for this customer');
+    r = await payer('POST', '/api/billing/checkout', { plan: 'family-yearly' });
+    ok(r.status === 200 && r.json.portal === true, 'someone already subscribed is sent to Manage billing instead of paying twice');
+    sub('sub_fam', cust, 'price_fm', 'canceled', { metadata: { account_id: String(payerId) } });
+    await hook('customer.subscription.deleted', fake.subs.sub_fam);
+    r = await payer('GET', '/api/me');
+    ok(r.json.who.paid === false && r.json.who.billing.plan === null && r.json.who.billing.trialDays === 0, 'a cancelled plan ends, and no second free trial is offered');
+    r = await payer('POST', '/api/billing/checkout', { plan: 'family-monthly' });
+    made = fake.made[fake.made.length - 1];
+    ok(r.status === 200 && !made.subscription_data.trial_period_days && made.customer === cust, 'subscribing again: no trial, same Stripe customer');
+
+    /* School Plan: no trial, and a limit of 25 students */
+    r = await school('POST', '/api/billing/checkout', { plan: 'school-25' });
+    made = fake.made[fake.made.length - 1];
+    ok(r.status === 200 && made.line_items[0].price === 'price_s25' && !made.subscription_data.trial_period_days, 'the School Plan checkout has no free trial');
+    const schoolId = (await getDb().q("select id from accounts where email = 'sam@example.test'"))[0].id;
+    await hook('checkout.session.completed', { mode: 'subscription', client_reference_id: String(schoolId), customer: made.customer, subscription: sub('sub_sch', made.customer, 'price_s25', 'active').id });
+    r = await school('GET', '/api/me');
+    ok(r.json.who.billing.plan === 'school-25' && r.json.who.billing.limit === 25, 'a completed checkout reaches the account through the webhook alone');
+    r = await school('GET', '/api/state');
+    const sdoc = r.json.doc;
+    for (let i = 1; i <= 26; i++) sdoc.students.push({ id: 's' + i, name: 'Student ' + i, level: 'middle', look: {} });
+    r = await school('PUT', '/api/state', { version: r.json.version, doc: sdoc, progress: {} });
+    ok(r.status === 403 && r.json.limit === 25 && r.json.doc.students.length === 0, 'a 26th student is refused on the 25-student plan, and the saved list comes back');
+    sdoc.students.pop();
+    r = await school('PUT', '/api/state', { version: r.json.version, doc: sdoc, progress: {} });
+    ok(r.status === 200 && Object.keys(r.json.codes).length === 25, '25 students fit on the 25-student plan');
+
+    /* ───── the requirePlan switch ───── */
+    const fresh = client(), freshKid = client();
+    await fresh('POST', '/api/signup', { name: 'Fran Fresh', email: 'fran@example.test', password: 'test-pass-987', role: 'parent' });
+    r = await fresh('GET', '/api/me');
+    ok(r.json.planRequired === false, 'requirePlan is off unless it is switched on');
+    r = await fresh('GET', '/api/state');
+    const fdoc = r.json.doc;
+    fdoc.students.push({ id: 's1', name: 'Fay', level: 'early', look: {} }); fdoc.family.push('s1');
+    fdoc.assigned.s1 = [{ id: 'joke', by: 'parent' }];
+    r = await fresh('PUT', '/api/state', { version: r.json.version, doc: fdoc, progress: {} });
+    ok(r.status === 200, 'switch off: an account without a plan adds a student and assigns a Lab');
+    const fCode = r.json.codes.s1, fPin = r.json.pins.s1;
+    let fVersion = r.json.version;
+
+    process.env.REQUIRE_PLAN = 'on';
+    r = await fresh('GET', '/api/me');
+    ok(r.json.planRequired === true && r.json.who.paid === false, 'switch on: the app is told a plan is needed, and this account has none');
+    fdoc.students.push({ id: 's2', name: 'Finn', level: 'early', look: {} }); fdoc.family.push('s2');
+    r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
+    ok(r.status === 403 && r.json.plan === true && r.json.doc.students.length === 1, 'switch on, no plan: a new student is refused and the saved list comes back');
+    fdoc.students.pop(); fdoc.family.pop();
+    fdoc.assigned.s1.push({ id: 'shared-snack', by: 'parent' });
+    r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
+    ok(r.status === 403 && /Assigning Labs/.test(r.json.error), 'switch on, no plan: a new assignment is refused');
+    fdoc.assigned.s1 = []; fdoc.students[0].name = 'Fay F';
+    r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
+    ok(r.status === 200, 'switch on, no plan: removing an assignment and renaming a student still save');
+    fVersion = r.json.version;
+    r = await freshKid('POST', '/api/student/login', { code: fCode, pin: fPin });
+    ok(r.status === 200, 'switch on, no plan: the student can still sign in');
+    r = await freshKid('PUT', '/api/me', { progress: { joke: { tries: [{ c: 'speak', at: new Date().toISOString() }] } } });
+    ok(r.status === 200, 'switch on, no plan: the student can still save their practice');
+    r = await school('GET', '/api/state');
+    const sd = r.json.doc; sd.assigned.s1 = [{ id: 'joke', by: 'teacher' }];
+    r = await school('PUT', '/api/state', { version: r.json.version, doc: sd, progress: {} });
+    ok(r.status === 200, 'switch on: an account with a paid plan assigns as usual');
+    await getDb().q("update accounts set plan = 'member' where email = 'fran@example.test'");
+    fdoc.assigned.s1 = [{ id: 'joke', by: 'parent' }];
+    r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
+    ok(r.status === 200, 'switch on: an account given the member plan by hand has access');
+    process.env.REQUIRE_PLAN = 'off';
 
     console.log('\nAll ' + passed + ' checks passed.');
   } finally {

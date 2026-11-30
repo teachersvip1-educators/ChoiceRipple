@@ -17,6 +17,8 @@
      adult    a parent or teacher account: everything is saved to the server
      student  a student signed in with their access code and PIN: their own progress is saved to the server */
   var MODE = 'static', WHO = null, HAS_DB = false;
+  var PAY = [], TRIAL = 0; // plans that can be bought on this server (Stripe), and the Family Plan's free days
+  var PLAN_REQ = false;     // the requirePlan switch, as the server reports it
   function live() { return MODE === 'adult' || MODE === 'student'; }
   function canPreview(id) { return !LOCKED || D.featured.indexOf(id) >= 0; }
   var CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L, so a code is easy to read out and type
@@ -203,6 +205,7 @@
       if (!docChanged && !Object.keys(sent).length) { syncNote('saved'); return; }
       req = api('PUT', '/api/state', { version: sync.version, doc: docChanged ? JSON.parse(dj) : null, progress: prog }, keep).then(function (j) {
         if (j.status === 409) { conflict(j); return true; }
+        if (j.status === 403 && (j.limit || j.plan)) { conflict(j); return j; }
         if (j.status !== 200) return j;
         sync.version = j.version;
         Object.keys(sent).forEach(function (sid) { sync.prog[sid] = sent[sid]; });
@@ -280,7 +283,12 @@
     if (up) { body.name = el.name.value.trim(); body.role = role || 'parent'; }
     formBusy(f, true, 'acctMsg', '');
     api('POST', up ? '/api/signup' : '/api/login', body).then(function (j) {
-      if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave(j.role === 'teacher' ? '#/teacher' : '#/parent'); return; }
+      if (j.status === 200) {
+        try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ }
+        var wp = wantPlan();
+        leave(wp ? '#/pricing/go/' + wp : j.role === 'teacher' ? '#/teacher' : '#/parent');
+        return;
+      }
       formBusy(f, false, 'acctMsg', j.error || 'That didn’t work. Try again.');
     }, function () { formBusy(f, false, 'acctMsg', 'ChoiceLab can’t be reached. Check your internet connection.'); });
   }
@@ -300,6 +308,73 @@
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLab account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
       : 'ChoiceLab ' + (MODE === 'demo' ? 'demo' : 'prototype') + '. Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
+  }
+
+  /* ───────── payments (Stripe hosts the card pages) ───────── */
+  var PLAN_INFO = {
+    'family-monthly': { name: 'Family Plan (monthly)', price: '$4.99', per: 'month', family: true },
+    'family-yearly': { name: 'Family Plan (yearly)', price: '$49.99', per: 'year', family: true },
+    'school-25': { name: 'School Plan, up to 25 students', price: '$249', per: 'year' },
+    'school-50': { name: 'School Plan, up to 50 students', price: '$499', per: 'year' }
+  };
+  var billNote = '', billBusy = false;
+  function longDate(d) { return new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }); }
+  function payOpen(plan) { return HAS_DB && (MODE === 'guest' || MODE === 'adult') && PAY.indexOf(plan) >= 0; }
+  function billingOf() { return MODE === 'adult' && WHO ? WHO.billing || {} : {}; }
+  function trialFor(plan) {
+    if (!PLAN_INFO[plan] || !PLAN_INFO[plan].family) return 0;
+    return MODE === 'adult' ? billingOf().trialDays || 0 : MODE === 'guest' ? TRIAL : 0;
+  }
+  /* what will be charged, and when, shown before anyone signs up or pays */
+  function payTerms(plan) {
+    var i = PLAN_INFO[plan], t = trialFor(plan);
+    if (t) {
+      var d = new Date(); d.setDate(d.getDate() + t);
+      return '<strong>' + t + ' days free</strong>, then ' + i.price + ' a ' + i.per + '. Your card is first charged <strong>' + i.price + ' on ' + longDate(d) + '</strong>, then every ' + i.per + ' on that date until you cancel. Cancel before then and you pay nothing.';
+    }
+    return '<strong>' + i.price + '</strong> charged today, then every ' + i.per + ' until you cancel.';
+  }
+  function wantPlan(plan) {
+    try {
+      if (plan === undefined) { var w = sessionStorage.getItem('choiceLab.plan') || ''; return PLAN_INFO[w] ? w : ''; }
+      if (plan) sessionStorage.setItem('choiceLab.plan', plan); else sessionStorage.removeItem('choiceLab.plan');
+    } catch (e) { /* no storage */ }
+    return '';
+  }
+  function payMsg(t) { var m = document.getElementById('payMsg'); if (m) m.textContent = t || ''; }
+  function payGo(url, body, btn) {
+    if (billBusy) return;
+    billBusy = true; if (btn) btn.disabled = true;
+    payMsg('Opening Stripe’s secure page…');
+    api('POST', url, body || {}).then(function (j) {
+      billBusy = false;
+      if (j.status === 200 && j.url) { wantPlan(''); location.href = j.url; return; }
+      if (btn) btn.disabled = false;
+      payMsg(j.error || 'That didn’t work. Try again.');
+    }, function () { billBusy = false; if (btn) btn.disabled = false; payMsg('ChoiceLab can’t be reached. Check your internet connection.'); });
+  }
+  /* requirePlan is on and this account has no plan (or trial): adding students, assigning Labs and progress reports wait for one */
+  function planLock() { return PLAN_REQ && MODE === 'adult' && !(WHO && WHO.paid); }
+  function planPanel(what) {
+    var b = billingOf(), t = b.trialDays || 0;
+    var head = t ? 'Start your ' + t + '-day free trial' : b.status ? 'Your plan has ended' : 'Choose a plan';
+    return '<section class="panel planlock"><span class="planlock-icon" aria-hidden="true">' + ICON.lock + '</span><div>' +
+      '<h2>' + head + '</h2>' +
+      '<p>To ' + what + ', ' + (t ? 'start your free trial. You won’t be charged for ' + t + ' days, and you can cancel before then.' : 'choose a plan.') + (state && state.students.length ? ' Your students can still sign in and finish what’s already assigned.' : '') + '</p>' +
+      (PAY.length ? '<a class="btn primary" href="#/pricing">' + (t ? 'Start your free trial' : 'See plans') + ' ' + ICON.arrow + '</a>' : '<p class="hint">Contact ChoiceLab to get a plan.</p>') +
+    '</div></section>';
+  }
+  /* back from Stripe's checkout: ask the server to check it, then show the plan */
+  function confirmCheckout(id) {
+    if (billBusy) return;
+    billBusy = true;
+    var done = function (note) { billBusy = false; billNote = note; location.replace('#/pricing'); };
+    api('POST', '/api/billing/confirm', { session: id }).then(function (j) {
+      if (j.status !== 200) { done('error:' + (j.error || 'Your payment couldn’t be checked.')); return; }
+      WHO.billing = j.billing; WHO.paid = j.billing.paid;
+      if (WHO.paid) LOCKED = false;
+      done(j.done ? 'thanks' : 'pending');
+    }, function () { done('error:ChoiceLab can’t be reached. Check your internet connection.'); });
   }
 
   /* ───────── helpers ───────── */
@@ -764,7 +839,7 @@
     else if (r.name === 'library') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewLibrary(); }
     else if (r.name === 'parent') { nav = 'parent'; lookNow = r.a ? lookOf(student(r.a)) : null; html = r.a ? viewParentStudent(r.a) : viewParent(); }
     else if (r.name === 'teacher') { nav = 'teacher'; lookNow = r.a === 's' ? lookOf(student(r.b)) : null; html = r.a === 'g' ? viewTeacherGroup(r.b) : r.a === 's' ? viewTeacherStudent(r.b) : viewTeacher(); }
-    else if (r.name === 'pricing') { nav = 'pricing'; html = viewPricing(); }
+    else if (r.name === 'pricing') { nav = 'pricing'; html = viewPricing(r.a, r.b); }
     else html = viewHome();
     if (html == null) return; // a view redirected
     if (r.name !== 'practice' && r.name !== 'preview') { play = null; if (r.name !== 'done') lastPage = here; }
@@ -1292,20 +1367,21 @@
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '<a class="btn small ghost" href="#/library">Browse the full library</a></div>' +
       '<section class="phead"><p class="eyebrow">Parent view</p><h1>Your students</h1><p class="lede">Assign practice to a student, or open their profile to see what they’ve practiced, what they chose, and what they wrote.</p></section>' +
+      (planLock() ? planPanel('add students, assign Labs and see their progress') : '') +
       '<div class="kids">' + family().map(function (s) {
         var done = doneList(s.id).length, w = waiting(s.id).length, total = scopeCount(s.id), pct = total ? Math.round(done / total * 100) : 0;
         return '<article class="kid">' + ringAvatar(s, 'xl', pct, done + ' of ' + total + ' practices done') +
           '<div class="kid-main"><h2><a href="#/parent/' + s.id + '">' + esc(s.name) + '</a></h2><p class="kid-grade">' + gradeText(s) + '</p>' +
             '<p class="kid-stats"><strong>' + done + '</strong> ' + (done === 1 ? 'practice' : 'practices') + ' done' + (w ? ' · ' + w + ' assigned and waiting' : '') + '</p>' +
             '<p class="kid-last">' + lastPracticed(s.id) + '</p></div>' +
-          '<div class="kid-acts"><a class="btn small primary" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>' +
+          '<div class="kid-acts">' + (planLock() ? '' : '<a class="btn small primary" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>') +
             '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile ' + ICON.arrow + '</a></div></article>';
       }).join('') + '</div>' +
-      '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
+      (planLock() ? '' : '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
         '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
         '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
         voiceField('newVoice', '') +
-        '<div class="actions"><button class="btn primary" type="submit">Add student</button></div></form>' +
+        '<div class="actions"><button class="btn primary" type="submit">Add student</button></div></form>') +
     '</div>';
   }
   function historyItem(st, s, tag) {
@@ -1338,7 +1414,7 @@
   }
   /* one student's own profile and progress — shared by the parent and teacher views */
   function studentReport(st, ctx) {
-    var sid = st.id;
+    var sid = st.id, L = planLock();
     function who(id) { return whoLabel(sid, id, ctx.role); }
     var done = doneList(sid), w = waiting(sid), opts = optional(sid), total = scopeCount(sid), pct = total ? Math.round(done.length / total * 100) : 0, fn = esc(first(st.name));
     var topicsTouched = D.topics.filter(function (t) { return done.some(function (s) { return s.topic === t.id; }); }).length;
@@ -1374,9 +1450,9 @@
         '<div class="profile-main"><p class="eyebrow">Student profile</p><h1>' + esc(st.name) + '</h1>' +
           '<p class="profile-meta">' + gradeText(st) + ' · Practicing since ' + new Date(st.joined).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + lastPracticed(sid) + ' · ' + credits(sid) + ' Courage Credits</p>' +
           '<p class="profile-note">' + fn + ' sees only the practices assigned or offered here, with the same name and character.</p>' +
-          '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button>' +
+          '<div class="profile-actions">' + (L ? '' : '<button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button>') +
             (ACCESS && MODE !== 'adult' ? '' : '<button type="button" class="btn ghost" data-act="open-as" data-sid="' + sid + '">Open ' + fn + '’s practice ' + ICON.arrow + '</button>') + '</div></div></section>' +
-      '<section class="stats">' +
+      (L ? planPanel('see ' + fn + '’s progress and assign Labs') : '<section class="stats">' +
         '<div class="stat lead"><strong>' + done.length + '<small>/' + total + '</small></strong><span>Practices completed</span><span class="donut" style="--p:' + pct + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + w.length + '</strong><span>Assigned and waiting' + (startedN ? ' · ' + startedN + ' started' : '') + (opts.length ? ' · ' + opts.length + ' optional' : '') + '</span></div>' +
         '<div class="stat ring"><strong>' + topicsTouched + '<small>/' + D.topics.length + '</small></strong><span>Topics practiced</span><span class="donut soft" style="--p:' + Math.round(topicsTouched / D.topics.length * 100) + '" aria-hidden="true"></span></div>' +
@@ -1391,7 +1467,7 @@
         done.length ? 'First picks: <strong>' + counts.strong + '</strong> “' + D.kind.strong.tag + '” · <strong>' + counts.mixed + '</strong> “' + D.kind.mixed.tag + '” · <strong>' + counts.risky + '</strong> “' + D.kind.risky.tag + '.” Open for what’s worth talking about.' : 'Shows up after ' + fn + ' finishes a practice.',
         snap) +
       fold('topics', 'Progress by topic', '<strong>' + topicsTouched + ' of ' + D.topics.length + '</strong> topics practiced so far.', '<ul class="tlist">' + byTopic + '</ul>') +
-      fold('assign', 'Assign practice to ' + fn, '<strong>Assign</strong> puts a practice in ' + fn + '’s “Up next.” <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, done.length + queued.length === 0) +
+      fold('assign', 'Assign practice to ' + fn, '<strong>Assign</strong> puts a practice in ' + fn + '’s “Up next.” <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, done.length + queued.length === 0)) +
       fold('settings', 'Grade level and voice', '<strong>' + gradeText(st) + '</strong> · Read-aloud voice: ' + esc(Voice.label(st.voice)) + '.',
         '<div class="set-grid"><label class="field"><span>Grade level</span><select id="setLevel" data-sid="' + sid + '">' + levelOptions(levelOf(st)) + '</select></label></div>' +
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
@@ -1431,6 +1507,13 @@
       '<h1>' + (up ? 'Create your account' : 'Log in') + '</h1>' +
       '<p class="lede">' + (up ? 'Add your students, assign practice and follow their progress from any device. Students sign in with an access code and PIN you give them. They don’t need an email address.'
         : 'Log in to see your students and classes, on any device.') + '</p>' +
+      (function () {
+        var wp = wantPlan();
+        if (!wp || PAY.indexOf(wp) < 0) return '';
+        return '<div class="paynext"><p class="eyebrow">Your plan</p><p><strong>' + PLAN_INFO[wp].name + '</strong></p><p>' + payTerms(wp) + '</p>' +
+          '<p class="hint">After you ' + (up ? 'create your account' : 'log in') + ', you’ll check these details once more, then add a card on Stripe’s secure page.' +
+          (trialFor(wp) && !up ? ' The free trial is for accounts that haven’t had one before.' : '') + '</p></div>';
+      })() +
       '<form id="' + (up ? 'signupForm' : 'loginForm') + '" class="signin-form acct-form" novalidate>' +
         (up ? '<label class="field"><span>Your name</span><input name="name" maxlength="60" required autocomplete="name"></label>' +
           '<fieldset class="field"><legend>I’m a</legend><div class="optchips">' + ['parent', 'teacher'].map(function (k) {
@@ -1461,6 +1544,7 @@
     var t = state.teacher, roles = ['Teacher', 'Counselor', 'Dean', 'Assistant principal'], kinds = ['Class', 'Small group', 'ISS / detention group'];
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '<a class="btn small ghost" href="#/library">Browse the full library</a></div>' +
+      (planLock() ? planPanel('add students, assign Labs and see their progress') : '') +
       '<section class="phead"><p class="eyebrow">' + esc(t.role) + ' view · ' + esc(t.name) + '</p><h1>Your classes and groups</h1><p class="lede">Assign practice to a whole class, a small group, or one student. Then see how they’re choosing and where a conversation would help.</p></section>' +
       (state.groups.length ? '<div class="kids">' + state.groups.map(function (g) {
         var k = gStats(g);
@@ -1468,7 +1552,7 @@
           '<div class="stack">' + k.students.slice(0, 6).map(function (s) { return avatar(s, 'md'); }).join('') + '<span>' + plural(k.students.length, 'student') + '</span></div>' +
           '<div class="meter" role="img" aria-label="' + k.done + ' of ' + k.total + ' assigned practices done"><i style="width:' + k.pct + '%"></i></div>' +
           '<p class="kid-stats">' + (k.ids.length ? '<strong>' + k.done + '</strong> of ' + k.total + ' assigned practices done' : 'Nothing assigned yet') + '</p></div>' +
-          '<div class="kid-acts"><a class="btn small primary" data-act="assign-for" href="#/teacher/g/' + g.id + '" aria-label="Assign practice to everyone in ' + esc(g.name) + '">' + ICON.plus + ' Assign practice</a>' +
+          '<div class="kid-acts">' + (planLock() ? '' : '<a class="btn small primary" data-act="assign-for" href="#/teacher/g/' + g.id + '" aria-label="Assign practice to everyone in ' + esc(g.name) + '">' + ICON.plus + ' Assign practice</a>') +
             '<a class="btn small ghost" href="#/teacher/g/' + g.id + '" aria-label="Open ' + esc(g.name) + '">Open ' + ICON.arrow + '</a></div></article>';
       }).join('') + '</div>' : '<p class="empty">No classes or groups yet. Add one below to get started.</p>') +
       '<div class="pcols">' +
@@ -1526,13 +1610,14 @@
         '<button type="button" class="btn small quiet" data-act="gremove" data-g="' + g.id + '" data-id="' + id + '"' + (opt ? ' data-opt="1"' : '') + ' aria-label="Remove ' + esc(sc.title) + ' from ' + esc(g.name) + '">Remove</button></li>';
     };
     var assignedRows = k.ids.map(function (id) { return arow(id, false); }).concat(optIds.map(function (id) { return arow(id, true); })).join('');
+    var L = planLock();
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/teacher') + '</div>' +
       '<section class="profile"><div class="profile-main"><p class="eyebrow">' + esc(g.kind) + '</p><h1>' + esc(g.name) + '</h1>' +
         '<p class="profile-meta">' + plural(sts.length, 'student') + ' · ' + plural(k.ids.length, 'practice') + ' assigned to everyone' + (optIds.length ? ' · ' + optIds.length + ' optional' : '') + '</p>' +
-        '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to everyone</button></div></div>' +
+        (L ? '' : '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to everyone</button></div>') + '</div>' +
         '<div class="stack big">' + sts.slice(0, 7).map(function (s) { return avatar(s, 'lg'); }).join('') + '</div></section>' +
-      '<section class="stats three">' +
+      (L ? planPanel('add students to ' + esc(g.name) + ', assign Labs and see how the ' + cls + ' is choosing') : '<section class="stats three">' +
         '<div class="stat lead"><strong>' + k.done + '<small>/' + k.total + '</small></strong><span>Assigned practices completed</span><span class="donut" style="--p:' + k.pct + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + k.ids.length + '</strong><span>Scenarios assigned to this ' + cls + '</span></div>' +
         '<div class="stat"><strong>' + k.notStarted + '</strong><span>' + (k.notStarted === 1 ? 'Student hasn’t' : 'Students haven’t') + ' started the assigned practice</span></div>' +
@@ -1540,16 +1625,16 @@
       '<section class="panel"><div class="block-head"><h2>Assigned and waiting</h2><p>' + (assignedRows ? 'Assigned to everyone in ' + esc(g.name) + '. Each row shows how far the ' + cls + ' has got.' : 'Nothing is assigned to this ' + cls + ' yet.') + '</p></div>' +
         (assignedRows ? '<ul class="waitlist">' + assignedRows + '</ul>' : '<p class="empty">Use “Assign practice to everyone” to pick the first scenario.</p>') + '</section>' +
       fold('assign', one ? 'Assign practice to ' + esc(first(one.name)) : 'Assign practice to everyone',
-        '<strong>Assign</strong> puts a practice in “Up next” for ' + (one ? esc(first(one.name)) + ' only' : 'each student in ' + esc(g.name)) + '. <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, !assignedRows) +
+        '<strong>Assign</strong> puts a practice in “Up next” for ' + (one ? esc(first(one.name)) + ' only' : 'each student in ' + esc(g.name)) + '. <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, !assignedRows)) +
       '<section class="panel"><div class="block-head"><h2>Students</h2><p>Open a student to see their own profile, choices, and reflections.</p></div>' +
         (sts.length ? '<ul class="roster">' + roster + '</ul>' : '<p class="empty">No students yet. Add one below.</p>') +
-        '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
+        (L ? '' : '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
           '<label class="field"><span>Existing profile</span><select name="existing"><option value="">Choose a student…</option>' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' · ' + D.level(levelOf(s)).grades + '</option>'; }).join('') + '</select></label>' +
           '<label class="field"><span>Or a new student’s name</span><input name="name" maxlength="40" autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
           '<label class="field"><span>New student’s grade level</span><select name="level">' + levelOptions(sts.length ? levelOf(sts[0]) : 'middle') + '</select></label>' +
-          '<button class="btn primary" type="submit">Add student</button></div></form></section>' +
-      '<section class="panel"><div class="block-head"><h2>How the ' + cls + ' is choosing</h2><p>' + (k.ids.length ? 'Bars count each student’s <em>first</em> pick. Open a student to see who chose what.' : 'Assign a scenario and results will show up here.') + '</p></div>' +
-        (k.ids.length ? '<div class="insights">' + k.ids.map(function (id) { return insight(D.scenario(id), sts); }).join('') + '</div>' : '<p class="empty">Nothing is assigned to this ' + cls + ' yet.</p>') + '</section>' +
+          '<button class="btn primary" type="submit">Add student</button></div></form>') + '</section>' +
+      (L ? '' : '<section class="panel"><div class="block-head"><h2>How the ' + cls + ' is choosing</h2><p>' + (k.ids.length ? 'Bars count each student’s <em>first</em> pick. Open a student to see who chose what.' : 'Assign a scenario and results will show up here.') + '</p></div>' +
+        (k.ids.length ? '<div class="insights">' + k.ids.map(function (id) { return insight(D.scenario(id), sts); }).join('') + '</div>' : '<p class="empty">Nothing is assigned to this ' + cls + ' yet.</p>') + '</section>') +
       '<p class="page-end"><button type="button" class="linklike danger" data-act="gdelete" data-g="' + g.id + '">Delete ' + esc(g.name) + '</button></p>' +
     '</div>';
   }
@@ -1565,29 +1650,90 @@
   }
 
   /* ───────── PRICING ───────── */
-  function viewPricing() {
+  function viewPricing(sub, arg) {
+    if (sub === 'thanks') {
+      if (MODE !== 'adult') { location.replace('#/pricing'); return null; }
+      setTimeout(function () { confirmCheckout(String(arg || '')); }, 0);
+      return '<div class="page narrow"><section class="panel center"><h1>Finishing up…</h1><p class="lede">Checking your sign-up with Stripe.</p></section></div>';
+    }
     var mail = String(CFG.contactEmail || '').trim(), ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
     var contact = function (subject, label, cls) { return '<a class="' + cls + '" href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent(subject) + '">' + label + '</a>'; };
     var tick = function (t) { return '<li>' + ICON.check + '<span>' + t + '</span></li>'; };
     var note = lockNote; lockNote = false;
+    var bn = billNote; billNote = '';
+    var b = billingOf(), has = !!b.paid, cur = has ? b.plan : '';
+    var anyPay = PAY.length > 0 && (MODE === 'guest' || MODE === 'adult');
+    var btn = function (plan, label, cls) { return '<button type="button" class="btn ' + cls + '" data-act="subscribe" data-plan="' + plan + '">' + label + '</button>'; };
+    var soon = '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>';
+    var manage = b.manage ? '<button type="button" class="btn ghost" data-act="billing-portal">Manage billing</button>' : '';
+    var switchNote = manage ? '<p class="hint plan-soon">To change plans, use Manage billing above.</p>' : '';
+    /* the plan this account has now */
+    var mine = '';
+    if (MODE === 'adult' && (has || b.manage || b.byHand)) {
+      var i = PLAN_INFO[b.plan], when = b.renews ? longDate(b.renews) : '', msg;
+      if (b.byHand && !i) msg = 'Your account has full membership.';
+      else if (!i) msg = 'You don’t have a plan right now.';
+      else if (b.status === 'trialing') msg = b.ending ? 'Your free trial of the ' + i.name + ' ends on <strong>' + when + '</strong>. It won’t renew, so you won’t be charged.'
+        : 'You’re on a free trial of the ' + i.name + '. Your card will be charged <strong>' + i.price + ' on ' + when + '</strong>, then every ' + i.per + '. Cancel before then and you pay nothing.';
+      else if (b.status === 'active') msg = b.ending ? 'You’re on the ' + i.name + ' until <strong>' + when + '</strong>. It won’t renew, so you won’t be charged again.'
+        : 'You’re on the ' + i.name + '. It renews on <strong>' + when + '</strong> for ' + i.price + '.';
+      else if (b.status === 'past_due') msg = 'Your last payment for the ' + i.name + ' didn’t go through. Stripe will try again. Update your card in Manage billing to keep your plan.';
+      else if (b.status === 'incomplete') msg = 'Your sign-up for the ' + i.name + ' wasn’t finished, so no plan is active yet.';
+      else msg = 'Your ' + i.name + ' isn’t active. Manage billing shows why.';
+      mine = '<section class="panel yourplan"><div><p class="eyebrow">Your plan</p><p>' + msg + '</p>' + (b.limit ? '<p class="hint">Covers up to ' + b.limit + ' students.</p>' : '') + '</div>' + manage + '</section>';
+    }
+    /* came back from signing up with a plan already chosen */
+    var next = '';
+    if (sub === 'go' && MODE === 'adult' && !has && payOpen(arg)) {
+      next = '<section class="panel paynext big"><p class="eyebrow">One more step</p><h2>' + PLAN_INFO[arg].name + '</h2><p>' + payTerms(arg) + '</p>' +
+        btn(arg, trialFor(arg) ? 'Continue to start your free trial' : 'Continue to payment', 'primary big') +
+        '<p class="hint">You’ll add a card on Stripe’s secure page. ChoiceLab never sees your card number.</p></section>';
+    }
+    var banner = bn === 'thanks' ? '<p class="banner">' + ICON.check + ' You’re all set. Thank you for joining ChoiceLab!</p>'
+      : bn === 'pending' ? '<p class="banner note">Stripe is still finishing your sign-up. Refresh this page in a minute to see your plan.</p>'
+      : bn.indexOf('error:') === 0 ? '<p class="banner note">' + esc(bn.slice(6)) + '</p>' : '';
+    /* Family Plan: a free trial, then monthly or yearly */
+    var fam = ['family-monthly', 'family-yearly'].filter(payOpen), famEnd;
+    if (cur === 'family-monthly' || cur === 'family-yearly') famEnd = '<p class="plan-mine">' + ICON.check + ' Your plan</p>';
+    else if (has) famEnd = switchNote;
+    else if (fam.length) famEnd = '<div class="payopts">' + fam.map(function (pl) {
+      var t = trialFor(pl);
+      return '<div class="payopt"><p class="payopt-head">' + (PLAN_INFO[pl].per === 'month' ? 'Monthly' : 'Yearly') + '</p><p class="payopt-terms">' + payTerms(pl) + '</p>' +
+        btn(pl, t ? 'Start ' + t + '-day free trial' : 'Subscribe', 'primary block') + '</div>';
+    }).join('') + '</div>';
+    else famEnd = ok ? contact('ChoiceLab Family Plan', 'Contact us to get started', 'btn primary block') : soon;
+    /* School Plan: yearly, no trial */
+    var sch = ['school-25', 'school-50'].filter(payOpen), tierBtn = function (pl) {
+      if (cur === pl) return '<span class="plan-mine">' + ICON.check + ' Your plan</span>';
+      return !has && sch.indexOf(pl) >= 0 ? btn(pl, 'Choose', 'small primary') : '';
+    }, schEnd;
+    if (cur === 'school-25' || cur === 'school-50') schEnd = '';
+    else if (has) schEnd = switchNote;
+    else if (sch.length) schEnd = '<p class="hint payopt-terms">Billed once a year: the price is charged today, then on the same date each year until you cancel. There’s no free trial on the School Plan.</p>';
+    else schEnd = ok ? contact('ChoiceLab School Plan: Founding Pilot', 'Contact us about the pilot', 'btn ghost block') : soon;
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '</div>' +
       '<section class="phead"><p class="eyebrow">ChoiceLab</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
+      banner +
       (note ? '<p class="banner">' + ICON.lock + ' Previews of the full library are for members. The free previews are on the <a href="#/">home page</a>.</p>' : '') +
+      '<p id="payMsg" class="voice-status" role="alert"></p>' +
+      next + mine +
       '<div class="plans">' +
         '<article class="plan"><p class="eyebrow">For families</p><h2>Family Plan</h2>' +
           '<p class="price"><span class="amt"><strong>$4.99</strong>/month</span><em>or</em><span class="amt"><strong>$49.99</strong>/year</span></p>' +
+          (fam.length && trialFor('family-monthly') && !has ? '<p class="plan-trial">Try it free for ' + trialFor('family-monthly') + ' days: add students, assign Labs and follow their progress.</p>' : '') +
           '<ul class="plan-list">' + tick('Access to the Labs') + tick('Age and grade-level selection') + tick('Child profiles') + tick('Parent progress tracking') + '</ul>' +
-          (ok ? contact('ChoiceLab Family Plan', 'Contact us to get started', 'btn primary block') : '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>') + '</article>' +
+          famEnd + '</article>' +
         '<article class="plan school"><p class="eyebrow">For schools</p><h2>School Plan <span class="plan-tag">Founding Pilot</span></h2>' +
           '<ul class="tiers">' +
-            '<li><span>Up to 25 students</span><strong>$249<small>/year</small></strong></li>' +
-            '<li><span>Up to 50 students</span><strong>$499<small>/year</small></strong></li>' +
+            '<li><span>Up to 25 students</span><span class="tier-right"><strong>$249<small>/year</small></strong>' + tierBtn('school-25') + '</span></li>' +
+            '<li><span>Up to 50 students</span><span class="tier-right"><strong>$499<small>/year</small></strong>' + tierBtn('school-50') + '</span></li>' +
             '<li><span>More than 50 students</span><strong>' + (ok ? contact('ChoiceLab School Plan: more than 50 students', 'Contact us', '') : 'Contact us') + '</strong></li>' +
           '</ul>' +
-          (ok ? contact('ChoiceLab School Plan: Founding Pilot', 'Contact us about the pilot', 'btn ghost block') : '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>') + '</article>' +
+          schEnd + '</article>' +
       '</div>' +
-      '<p class="hint plan-foot">ChoiceLab is still a prototype. Nothing can be bought here yet and no payment is taken.</p>' +
+      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLab never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLab account first.' : '')
+        : 'ChoiceLab is still a prototype. Nothing can be bought here yet and no payment is taken.') + '</p>' +
     '</div>';
   }
 
@@ -1694,6 +1840,13 @@
         });
         break;
       case 'logout': logout(); break;
+      case 'subscribe':
+        var sp = el.getAttribute('data-plan');
+        if (!PLAN_INFO[sp]) return;
+        if (MODE === 'guest') { wantPlan(sp); go('#/signup'); break; }
+        if (MODE === 'adult') payGo('/api/billing/checkout', { plan: sp }, el);
+        break;
+      case 'billing-portal': payGo('/api/billing/portal', {}, el); break;
       case 'demo-exit': exitDemo(); break;
       case 'switch-student':
         if (MODE === 'student') { logout(); break; }
@@ -1717,6 +1870,7 @@
         keepPlace(el, '[data-act="assign-group"][data-group="' + assignGroup + '"]');
         break;
       case 'assign':
+        if (planLock()) { go('#/pricing'); return; }
         var sid = el.getAttribute('data-sid'), id = el.getAttribute('data-id'), by = el.getAttribute('data-by') || 'parent', opt = el.hasAttribute('data-opt'), mine = assignEntry(sid, id);
         if (mine && mine.by !== by) return;
         if (mine && !!mine.opt === opt) state.assigned[sid] = assignedTo(sid).filter(function (a) { return a !== mine; });
@@ -1726,6 +1880,7 @@
         keepPlace(el, '[data-act="assign"][data-id="' + id + '"]' + (opt ? '[data-opt]' : ':not([data-opt])'));
         break;
       case 'gassign':
+        if (planLock()) { go('#/pricing'); return; }
         var g = group(el.getAttribute('data-g')), scid = el.getAttribute('data-id'), gopt = el.hasAttribute('data-opt');
         if (!g) return;
         groupToggle(g, scid, gopt);
@@ -1851,6 +2006,7 @@
       draft = null;
       save(); go('#/student'); return;
     }
+    if ((f.id === 'addStudentForm' || f.id === 'rosterForm') && planLock()) { go('#/pricing'); return; }
     if (f.id === 'addStudentForm') {
       var nm = f.elements.name.value.trim(); if (!nm) { f.elements.name.focus(); return; }
       var id = newStudent(nm, f.elements.level.value, f.elements.voice.value);
@@ -1967,6 +2123,7 @@
       clearTimeout(wait);
       if (j.status !== 200 || !j.db) { begin('static'); return; }
       HAS_DB = true;
+      PAY = j.pay || []; TRIAL = j.trialDays || 0; PLAN_REQ = !!j.planRequired;
       if (!j.who) { begin(demo ? 'demo' : 'guest'); return; }
       WHO = j.who; MODE = j.who.type;
       api('GET', '/api/state').then(function (s) {

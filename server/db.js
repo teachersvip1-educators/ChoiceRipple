@@ -43,6 +43,15 @@ create table if not exists sessions (
   created_at timestamptz not null default now()
 );
 create index if not exists sessions_expires on sessions (expires_at);
+-- payments (Stripe): who the account is in Stripe, and the plan it has paid for
+alter table accounts add column if not exists stripe_customer_id text unique;
+alter table accounts add column if not exists stripe_subscription_id text;
+alter table accounts add column if not exists billing_plan text;
+alter table accounts add column if not exists billing_status text;
+alter table accounts add column if not exists billing_renews_at timestamptz;
+alter table accounts add column if not exists billing_cancel_at_end boolean not null default false;
+alter table accounts add column if not exists billing_updated_at timestamptz;
+alter table accounts add column if not exists trial_used boolean not null default false;
 create table if not exists scenarios (
   id text primary key,
   position integer not null,

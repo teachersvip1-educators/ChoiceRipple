@@ -19,9 +19,9 @@ const content = require('./content');
     return a;
   };
   if (cmd === 'list') {
-    const rows = await db.q(`select a.email, a.name, a.role, a.plan, a.created_at, a.last_login_at, count(s.sid)::int as students
+    const rows = await db.q(`select a.email, a.name, a.role, a.plan, a.billing_plan, a.billing_status, a.created_at, a.last_login_at, count(s.sid)::int as students
       from accounts a left join students s on s.account_id = a.id group by a.id order by a.created_at`);
-    rows.forEach(r => console.log([r.email, r.name, r.role, r.plan, r.students + ' students', 'joined ' + r.created_at.toISOString().slice(0, 10),
+    rows.forEach(r => console.log([r.email, r.name, r.role, r.plan + (r.billing_plan ? ' · Stripe: ' + r.billing_plan + ' (' + r.billing_status + ')' : ''), r.students + ' students', 'joined ' + r.created_at.toISOString().slice(0, 10),
       'last login ' + (r.last_login_at ? r.last_login_at.toISOString().slice(0, 10) : 'never')].join('  ·  ')));
     console.log(rows.length + ' accounts');
   } else if (cmd === 'reset-password') {

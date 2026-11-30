@@ -1123,3 +1123,38 @@ body[data-view="practice"] .roles, body[data-view="preview"] .roles { display: n
 body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"] .roles a[data-nav="teacher"], body[data-mode="student"] .roles a[data-nav="pricing"] { display: none; }
 @media (max-width: 900px) { .acct-who { display: none; } }
 @media (max-width: 560px) { .acct { order: 1; margin-left: auto; } .sync-note { display: none; } .modebar p { padding: 9px 16px; font-size: 14px; } }
+
+/* ───────── payments: your plan, trial terms, choosing a plan ───────── */
+.yourplan { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 18px; }
+.yourplan > div { flex: 1 1 320px; }
+.yourplan p { margin: 0 0 4px; color: var(--ink-2); }
+.yourplan .eyebrow { margin-bottom: 6px; }
+.paynext { margin-top: 18px; padding: 18px 20px; border-radius: 18px; border: 1px solid var(--violet-line); background: var(--violet-soft); text-align: left; }
+.paynext p { margin: 0 0 8px; color: var(--ink-2); font-size: 15px; }
+.paynext .eyebrow { margin-bottom: 6px; }
+.paynext.big h2 { margin: 0 0 8px; }
+.paynext.big .btn { margin: 6px 0 10px; }
+.acct-page .paynext { margin: 0 0 18px; }
+.plan-trial { margin: 0; padding: 10px 14px; border-radius: 14px; background: var(--violet-soft); border: 1px solid var(--violet-line); color: var(--violet-ink); font-weight: 700; font-size: 15px; }
+.payopts { display: grid; gap: 12px; margin-top: auto; }
+.payopt { padding: 14px 16px; border-radius: 18px; border: 1px solid var(--line-2); background: rgba(var(--veil), .04); }
+.payopt-head { margin: 0 0 4px; font-weight: 800; color: var(--hi); }
+.payopt-terms { margin: 0 0 12px; font-size: 14.5px; color: var(--ink-2); line-height: 1.45; }
+.plan .payopt-terms:last-child { margin: auto 0 0; }
+.tier-right { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.plan-mine { display: inline-flex; align-items: center; gap: 6px; margin: auto 0 0; font-weight: 800; color: var(--hi); font-size: 15px; }
+.plan-mine svg { width: 18px; height: 18px; }
+#payMsg:empty { display: none; }
+#payMsg { margin: 12px 0 0; }
+@media (max-width: 560px) {
+  .yourplan .btn { width: 100%; }
+  .tiers li { flex-wrap: wrap; }
+}
+
+/* requirePlan: what an account without a plan sees instead of adding, assigning and reports */
+.planlock { display: flex; gap: 16px; align-items: flex-start; margin: 18px 0; border-color: var(--violet-line); background: var(--violet-soft); }
+.planlock h2 { margin: 0 0 6px; }
+.planlock p { margin: 0 0 12px; color: var(--ink-2); }
+.planlock-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: rgba(var(--veil), .08); color: var(--violet-ink); }
+.planlock-icon svg { width: 22px; height: 22px; }
+@media (max-width: 560px) { .planlock { flex-direction: column; } .planlock .btn { width: 100%; } }

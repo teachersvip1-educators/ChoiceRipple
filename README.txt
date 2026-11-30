@@ -42,6 +42,7 @@ server/content.js   Copies the scenarios from the content files into the
                     database, and serves them to the app from there
 server/auth.js      Passwords, PINs, sessions, limits on wrong tries
 server/admin.js     Account tools for a terminal (see below)
+server/billing.js   Payments with Stripe (see "Payments (Stripe)" below)
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 
@@ -143,7 +144,8 @@ Teacher  Your classes and groups -> open one. "Assign practice to
 Pricing  "Pricing" in the top menu. Family Plan: $4.99/month or
          $49.99/year. School Plan (Founding Pilot): up to 25 students
          $249/year, up to 50 students $499/year, more than 50 contact us.
-         Nothing can be bought yet; see contactEmail under Switches.
+         On the real site with Stripe set up, plans are bought here (see
+         "Payments (Stripe)"); otherwise see contactEmail under Switches.
 View     The button at the top right switches between the dark view and
          the light view. The choice is remembered in that browser.
 Assign   "Assign practice" is on every student card (Parent page) and every
@@ -186,10 +188,27 @@ membersOnlyPreviews (off by default): for when the website is officially up.
        "Members only" and leads to the Pricing page.
   To look at it without editing the file, add ?members=on to the address
   before the #, for example  index.html?members=on#/library
-  On the real site, an account on the "member" plan can open every
-  preview (npm run admin -- set-plan <email> member). There is no payment
-  yet, so the plan is set by hand. paidMember: true unlocks everything for
-  everyone.
+  On the real site, an account with a paid plan (or in its free trial) can
+  open every preview, and so can one given the "member" plan by hand
+  (npm run admin -- set-plan <email> member). paidMember: true unlocks
+  everything for everyone.
+
+requirePlan (off by default): a plan is needed to use the Parent and
+Teacher views. Only on the real site with accounts.
+  Off  Every account can add students, assign Labs and see progress.
+  On   An account needs a paid plan or its free trial to add students,
+       assign Labs and see progress reports. Without one, those places
+       show "Start your 7-day free trial" (or "Your plan has ended / See
+       plans" once the trial is used) and lead to Pricing. The account
+       can still log in, see its students' names, codes and PINs, make a
+       new PIN, change grade level and voice, remove students, and add
+       classes. Its students can still sign in and finish what was already
+       assigned. The server enforces this too.
+  Turn it on only once Stripe is set up, or no one can get a plan.
+  On Railway, the variable REQUIRE_PLAN=on (or off) overrides the file,
+  so it can be switched without a new deploy.
+  Accounts given the member plan by hand (npm run admin -- set-plan) and
+  accounts on the School Plan always have access.
 
 contactEmail (empty by default): the address the "Contact us" buttons on
   the Pricing page write to. While it is empty, the Pricing page says
@@ -220,7 +239,7 @@ the top right). If the same account was changed on another device first,
 ChoiceLab loads that version and says so.
 Sessions last 30 days for adults and 7 days for students.
 Not built yet: password reset by email (use the admin tool below),
-payments, deleting an account from the app, one student shared between a
+deleting an account from the app, one student shared between a
 parent's account and a teacher's account (today each account has its own
 students), QR codes.
 Children's data: before real families sign up, check the rules that apply
@@ -251,6 +270,75 @@ Admin tools (Railway: `railway ssh` into the service, then):
   npm run admin -- reset-password <email>    prints a temporary password
   npm run admin -- set-plan <email> member   unlocks members-only previews
   npm run admin -- seed                      copies the scenarios again now
+
+Payments (Stripe)
+-----------------
+Stripe hosts the checkout page and the "Manage billing" page, so card
+numbers never reach ChoiceLab. The server keeps only which plan each
+account has, its status and its next charge date.
+What people see:
+  Family Plan, $4.99 a month or $49.99 a year, starts with a 7-day free
+  trial (one per account). Before signing up, the Pricing page shows the
+  trial, the price after it and the date of the first charge; the sign-up
+  page and a last "One more step" page show them again. The card is taken
+  at checkout and first charged when the trial ends. During the trial the
+  parent has everything: adding students, assigning Labs, seeing progress.
+  School Plan, $249 a year (up to 25 students) or $499 a year (up to 50),
+  has no trial. The server won't add a 26th or 51st student. More than 50
+  students is still "Contact us".
+  Signed-out visitors who pick a plan create an account first, then go on
+  to Stripe. After paying, the Pricing page shows "Your plan" (trial end
+  or renewal date and price) and a Manage billing button (Stripe's page
+  for changing plan, updating the card, receipts and cancelling).
+  While the requirePlan switch is off (the default), an account without a
+  plan can still use everything, and paying only matters for the
+  members-only previews switch and the School Plan limit. Turn requirePlan
+  on (see Switches) when a plan should be needed after the trial.
+
+Setting it up (test mode first, nothing is charged):
+1. Create a Stripe account. Stay in Test mode (the switch at the top).
+2. Product catalog -> + Add product:
+     "ChoiceLab Family Plan": two recurring prices, 4.99 USD monthly and
+       49.99 USD yearly.
+     "ChoiceLab School Plan, 25 students": 249 USD yearly.
+     "ChoiceLab School Plan, 50 students": 499 USD yearly.
+   Don't add a trial to the prices; ChoiceLab adds the 7 days itself.
+   Keep the amounts the same as on the Pricing page (js/app.js, viewPricing
+   and PLAN_INFO), because the page shows its own copy of the prices.
+   Copy each price's ID (it starts with price_).
+3. Settings -> Billing -> Customer portal: turn it on, and allow cancelling,
+   updating the payment method and switching between the plans above.
+4. Developers -> Webhooks -> Add endpoint:
+     URL: https://<your Railway domain>/api/stripe/webhook
+     Events: checkout.session.completed, customer.subscription.created,
+       customer.subscription.updated, customer.subscription.deleted,
+       customer.deleted
+   Copy the endpoint's signing secret (it starts with whsec_).
+5. In Railway, ChoiceRipple service -> Variables, add (you type these
+   yourself; never put them in the code or in a chat):
+     STRIPE_SECRET_KEY            Developers -> API keys -> Secret key
+     STRIPE_WEBHOOK_SECRET        from step 4
+     STRIPE_PRICE_FAMILY_MONTHLY  price_… from step 2
+     STRIPE_PRICE_FAMILY_YEARLY
+     STRIPE_PRICE_SCHOOL_25
+     STRIPE_PRICE_SCHOOL_50
+   A plan whose price variable is missing is not offered. Without
+   STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, payments are off and the
+   Pricing page says sign-up opens when ChoiceLab launches.
+   Optional: FAMILY_TRIAL_DAYS (default 7; 0 turns the trial off),
+   STRIPE_TAX=on (Stripe Tax adds sales tax at checkout; set up Stripe Tax
+   first), PUBLIC_URL (if Stripe should send people back to a different
+   address than the one they came from).
+6. Try it: on the site, Pricing -> Start 7-day free trial, create an
+   account, and on Stripe's page pay with the test card 4242 4242 4242 4242
+   (any future date, any CVC). Pricing should then say "You're on a free
+   trial" with the charge date, and npm run admin -- list shows the plan.
+7. When it all works: switch Stripe to Live mode, repeat steps 2-4 there
+   (live mode has its own products, prices, portal and webhook), and put
+   the live key, webhook secret and price IDs into the Railway variables.
+Before taking real money: publish terms of service, a refund and
+cancellation policy and the privacy policy, and check whether you need to
+collect sales tax.
 
 Recorded voices (ElevenLabs)
 ----------------------------

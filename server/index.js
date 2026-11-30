@@ -14,6 +14,7 @@ const express = require('express');
 const DB = require('./db');
 const content = require('./content');
 const A = require('./auth');
+const billing = require('./billing');
 
 const ROOT = path.resolve(__dirname, '..');
 /* for trying it on your own computer: node server/index.js --port 8780 --memory */
@@ -27,6 +28,24 @@ const PIN_TRIES = 5, LOGIN_TRIES = 10, LOCK_MIN = 15;
 let db = null;
 let contentJs = null, contentAt = 0;
 
+/* switches in js/config.js that the server follows too. requirePlan: accounts without a paid plan
+   (or a free trial) can't add students or assign Labs. A Railway variable REQUIRE_PLAN=on or off
+   overrides the file, so it can be changed without a new deploy. */
+function readConfig() {
+  try {
+    const ctx = { window: {} };
+    require('vm').runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'config.js'), 'utf8'), ctx, { timeout: 1000 });
+    return ctx.window.CRConfig || {};
+  } catch (e) { console.warn('Could not read js/config.js:', e.message); return {}; }
+}
+const FILE_CFG = readConfig();
+function planRequired() {
+  const v = process.env.REQUIRE_PLAN || '';
+  if (/^(on|true|1)$/i.test(v)) return true;
+  if (/^(off|false|0)$/i.test(v)) return false;
+  return !!FILE_CFG.requirePlan;
+}
+
 const app = express();
 app.set('trust proxy', 1); /* Railway sits in front: trust its X-Forwarded-* so cookies are Secure on https */
 app.disable('x-powered-by');
@@ -36,6 +55,8 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   next();
 });
+/* payments: Stripe's webhook needs the raw request, so billing's routes go in before express.json */
+billing.routes(app, express, () => db, req => who(req), (res, code, msg) => fail(res, code, msg));
 app.use('/api', express.json({ limit: '3mb' }));
 /* every change goes through fetch with this header, which another site cannot add without our permission */
 app.use('/api', (req, res, next) => {
@@ -58,12 +79,13 @@ async function who(req) {
   const t = A.readCookie(req, A.COOKIE);
   if (!t || !db) return null;
   const rows = await db.q(
-    `select s.account_id, s.sid, a.name, a.email, a.role, a.plan from sessions s join accounts a on a.id = s.account_id
-     where s.token_hash = $1 and s.expires_at > now()`, [A.tokenHash(t)]);
+    `select s.account_id, s.sid, a.name, a.email, a.role, a.plan, a.stripe_customer_id, a.billing_plan, a.billing_status, a.billing_renews_at, a.billing_cancel_at_end,
+       a.stripe_subscription_id, a.trial_used
+     from sessions s join accounts a on a.id = s.account_id where s.token_hash = $1 and s.expires_at > now()`, [A.tokenHash(t)]);
   if (!rows.length) return null;
   const r = rows[0];
   if (r.sid && !(await db.q('select 1 from students where account_id = $1 and sid = $2', [r.account_id, r.sid])).length) return null;
-  req._who = { accountId: r.account_id, sid: r.sid || null, name: r.name, email: r.email, role: r.role, plan: r.plan };
+  req._who = { accountId: r.account_id, sid: r.sid || null, name: r.name, email: r.email, role: r.role, plan: r.plan, billing: billing.summary(r) };
   return req._who;
 }
 async function startSession(req, res, accountId, sid) {
@@ -100,6 +122,16 @@ function cleanDoc(d) {
   o.students = d.students.map(s => { const c = Object.assign({}, s); delete c.pin; return c; });
   return o;
 }
+/* every assignment in a workspace, as text, so a save can be checked for new ones */
+function assignKeys(d) {
+  const k = new Set(), as = isObj(d && d.assigned) ? d.assigned : {};
+  Object.keys(as).forEach(sid => (Array.isArray(as[sid]) ? as[sid] : []).forEach(a => { if (isObj(a)) k.add(sid + '|' + a.id + '|' + (a.opt ? 1 : 0)); }));
+  (Array.isArray(d && d.groups) ? d.groups : []).forEach(g => {
+    if (isObj(g)) ['assigned', 'optional'].forEach(f => (Array.isArray(g[f]) ? g[f] : []).forEach(id => k.add(g.id + '|' + f + '|' + id)));
+  });
+  return k;
+}
+function addsAssignments(before, after) { const old = assignKeys(before); for (const x of assignKeys(after)) if (!old.has(x)) return true; return false; }
 function badProgress(p) { return !isObj(p) ? 'Progress is not in the right shape.' : bytes(p) > 400000 ? 'Too much progress for one student.' : null; }
 function badLook(l) {
   if (!isObj(l) || Object.keys(l).length > 20) return true;
@@ -133,14 +165,15 @@ app.get('/api/health', (req, res) => res.json({ ok: true, db: !!db }));
 
 app.get('/api/me', h(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const w = await who(req);
-  if (!w) return res.json({ db: !!db, who: null });
+  const w = await who(req), pay = db ? billing.available() : [];
+  const planRequiredNow = !!db && planRequired();
+  if (!w) return res.json({ db: !!db, pay, trialDays: pay.length ? billing.trialDays() : 0, planRequired: planRequiredNow, who: null });
   if (w.sid) {
     const st = await studentState(db.q, w.accountId, w.sid);
     const me = st.doc.students[0] || {};
-    return res.json({ db: true, who: { type: 'student', sid: w.sid, name: me.name || '' } });
+    return res.json({ db: true, pay: [], who: { type: 'student', sid: w.sid, name: me.name || '' } });
   }
-  res.json({ db: true, who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.plan === 'member' } });
+  res.json({ db: true, pay, planRequired: planRequiredNow, who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.billing.paid, billing: w.billing } });
 }));
 
 app.post('/api/signup', needDb, h(async (req, res) => {
@@ -226,6 +259,11 @@ app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
       saved = cleanDoc(doc);
       const have = {};
       (await q('select sid, code from students where account_id = $1', [w.accountId])).forEach(r => { have[r.sid] = r.code; });
+      /* a School Plan covers 25 or 50 students: no new ones past that */
+      const limit = w.billing.limit, adding = saved.students.filter(s => !have[s.id]).length;
+      if (limit && adding && saved.students.length > limit) return { limit };
+      /* the requirePlan switch: without a plan, no new students and no new assignments (removing is fine) */
+      if (planRequired() && !w.billing.paid && (adding || addsAssignments(cur.doc, saved))) return { plan: adding ? 'students' : 'assign' };
       for (const st of saved.students) {
         if (have[st.id]) { st.code = have[st.id]; continue; }
         /* a new student: give them an access code no one else has, and a PIN */
@@ -255,6 +293,13 @@ app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
     return { version, codes, pins };
   });
   if (out.conflict) return res.status(409).json(Object.assign({ error: 'Changed on another device.' }, await fullState(db.q, w.accountId)));
+  if (out.plan) {
+    return res.status(403).json(Object.assign({ error: (out.plan === 'students' ? 'Adding students' : 'Assigning Labs') + ' needs a plan. Start your free trial or choose a plan under Pricing.', plan: true }, await fullState(db.q, w.accountId)));
+  }
+  if (out.limit) {
+    return res.status(403).json(Object.assign({ error: 'Your School Plan covers up to ' + out.limit + ' students, so that student wasn’t added.' +
+      (out.limit < 50 ? ' The 50-student plan is under Pricing → Manage billing.' : ' For more students, contact ChoiceLab.'), limit: out.limit }, await fullState(db.q, w.accountId)));
+  }
   res.json(out);
 }));
 
