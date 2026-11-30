@@ -790,12 +790,39 @@
 
   var VALUES = ['Staying safe', 'Being fair', 'Kindness', 'Courage', 'Honesty', 'Staying calm', 'Fitting in'];
 
+  /* Grade levels. The scenarios in this file and in data-faith.js are written for middle school;
+     the js/levels-*.js files hold the wording for the two younger levels. The app picks a level
+     (setLevel) and from then on `scenarios` and `scenario(id)` hand back that level's wording.
+     The pictures, the people, the three choices and which choice helps are the same at every level. */
+  var LEVELS = [
+    { id: 'early', name: 'Early elementary', grades: 'K–2' },
+    { id: 'upper', name: 'Upper elementary', grades: 'Grades 3–5' },
+    { id: 'middle', name: 'Middle school', grades: 'Grades 6–8' }
+  ];
+  var WORDING = {}, levelNow = 'middle', cache = {};
+  function leveled(s, lv) {
+    var w = WORDING[s.id] && WORDING[s.id][lv];
+    if (!w) return s;
+    var o = Object.assign({}, s, { text: w.text || s.text, ask: w.ask || s.ask, talk: w.talk || s.talk });
+    o.choices = s.choices.map(function (c) { return Object.assign({}, c, (w.choices || {})[c.id] || {}); });
+    return o;
+  }
+  function listFor(lv) {
+    if (lv === 'middle') return SCENARIOS;
+    return cache[lv] || (cache[lv] = SCENARIOS.map(function (s) { return leveled(s, lv); }));
+  }
+
   global.CRData = {
-    groups: GROUPS, topics: TOPICS, scenarios: SCENARIOS, kind: KIND, values: VALUES,
-    add: function (list) { list.forEach(function (x) { SCENARIOS.push(x); }); },
+    groups: GROUPS, topics: TOPICS, kind: KIND, values: VALUES, levels: LEVELS,
+    add: function (list) { list.forEach(function (x) { SCENARIOS.push(x); }); cache = {}; },
+    addLevels: function (o) { Object.keys(o).forEach(function (id) { WORDING[id] = o[id]; }); cache = {}; },
+    setLevel: function (lv) { levelNow = LEVELS.some(function (l) { return l.id === lv; }) ? lv : 'middle'; },
+    level: function (id) { return LEVELS.filter(function (l) { return l.id === (id || levelNow); })[0] || LEVELS[2]; },
     group: function (id) { return GROUPS.filter(function (g) { return g.id === id; })[0]; },
-    featured: ['joke', 'heated', 'picture'],
+    /* the free previews on the home page: one everyday scenario and one faith-based one */
+    featured: ['joke', 'newschool'],
     topic: function (id) { return TOPICS.filter(function (t) { return t.id === id; })[0]; },
-    scenario: function (id) { return SCENARIOS.filter(function (s) { return s.id === id; })[0]; }
+    scenario: function (id) { return listFor(levelNow).filter(function (s) { return s.id === id; })[0]; }
   };
+  Object.defineProperty(global.CRData, 'scenarios', { get: function () { return listFor(levelNow); } });
 })(window);

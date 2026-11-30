@@ -13,6 +13,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400..800;1,400..800&family=Bricolage+Grotesque:opsz,wght@12..96,500..800&display=swap">
   <link rel="stylesheet" href="css/styles.css">
+  <!-- Light or dark view: applied before the page paints, from the choice saved in this browser. -->
+  <script>try { if (localStorage.getItem('choiceLab.theme') === 'light') document.documentElement.setAttribute('data-theme', 'light'); } catch (e) {}</script>
 </head>
 <body>
   <a class="skip" href="#app">Skip to content</a>
@@ -23,12 +25,20 @@
       </span>
       <span class="brand-text">Choice<b>Lab</b><small>Practice for real life</small></span>
     </a>
-    <nav class="roles" aria-label="Choose a view">
-      <a href="#/" data-nav="home">Home</a>
-      <a href="#/student" data-nav="student">Student</a>
-      <a href="#/parent" data-nav="parent">Parent</a>
-      <a href="#/teacher" data-nav="teacher">Teacher</a>
-    </nav>
+    <div class="top-right">
+      <nav class="roles" aria-label="Choose a view">
+        <a href="#/" data-nav="home">Home</a>
+        <a href="#/student" data-nav="student">Student</a>
+        <a href="#/parent" data-nav="parent">Parent</a>
+        <a href="#/teacher" data-nav="teacher">Teacher</a>
+        <a href="#/pricing" data-nav="pricing">Pricing</a>
+      </nav>
+      <button type="button" class="theme-btn" id="themeBtn" data-act="theme" aria-label="Switch to light view">
+        <svg class="ico-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="ico-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.2A8.3 8.3 0 0 1 9.8 4a8.3 8.3 0 1 0 10.2 10.2z" fill="currentColor"/></svg>
+        <span id="themeLabel">Light view</span>
+      </button>
+    </div>
   </header>
 
   <main id="app" tabindex="-1"></main>
@@ -48,6 +58,10 @@
   <script src="js/art.js"></script>
   <script src="js/data.js"></script>
   <script src="js/data-faith.js"></script>
+  <script src="js/levels-1.js"></script>
+  <script src="js/levels-2.js"></script>
+  <script src="js/levels-3.js"></script>
+  <script src="js/levels-4.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

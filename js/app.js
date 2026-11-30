@@ -7,6 +7,10 @@
   var DAY = 86400000;
   /* Student access codes and PINs are a preview of the future sign-in. Off unless js/config.js turns it on (or ?access=on). */
   var ACCESS = !!(window.CRConfig && window.CRConfig.studentAccess) || /[?&]access=on\b/.test(location.search);
+  var CFG = window.CRConfig || {};
+  /* Members-only previews: when on, a visitor who is not a paid member can open only the free previews. Off until accounts exist (or ?members=on to look at it). */
+  var LOCKED = (!!CFG.membersOnlyPreviews || /[?&]members=on\b/.test(location.search)) && !CFG.paidMember;
+  function canPreview(id) { return !LOCKED || D.featured.indexOf(id) >= 0; }
   var CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L, so a code is easy to read out and type
   function rnd(n) {
     if (window.crypto && window.crypto.getRandomValues) { var a = new Uint32Array(1); window.crypto.getRandomValues(a); return a[0] % n; }
@@ -87,6 +91,11 @@
       }
     });
   }
+  /* older profiles stored a grade ("Grade 5"); newer ones store one of the three grade levels */
+  function levelFromGrade(g) {
+    var m = /(\d+)/.exec(g || ''), k = /^\s*(k\b|kinder)/i.test(g || '');
+    return k || (m && Number(m[1]) <= 2) ? 'early' : m && Number(m[1]) <= 5 ? 'upper' : 'middle';
+  }
   /* bring data saved by the earlier parent-and-student-only version up to date */
   function migrate(s) {
     s.progress = s.progress || {}; s.assigned = s.assigned || {};
@@ -99,6 +108,7 @@
     /* every student has a character they can edit; older profiles start from their preset picture */
     s.students.forEach(function (x) { if (!x.look) x.look = A.preset(x.avatar || 0); });
     s.students.forEach(function (x) { if (!x.code) x.code = newCode(s); if (!/^\d{4}$/.test(x.pin || '')) x.pin = newPin(); });
+    s.students.forEach(function (x) { if (!D.levels.some(function (l) { return l.id === x.level; })) x.level = levelFromGrade(x.grade); });
     return s;
   }
   var state;
@@ -145,9 +155,14 @@
   function family() { return state.family.map(student).filter(Boolean); }
   function group(id) { return state.groups.filter(function (g) { return g.id === id; })[0]; }
   function groupStudents(g) { return g.students.map(student).filter(Boolean); }
-  function newStudent(name, grade) {
+  function levelOf(st) { return (st && st.level) || 'middle'; }
+  function gradeText(st) { var l = D.level(levelOf(st)); return l.name + ' · ' + l.grades; }
+  function levelOptions(cur) {
+    return D.levels.map(function (l) { return '<option value="' + l.id + '"' + (l.id === cur ? ' selected' : '') + '>' + l.name + ' (' + l.grades + ')</option>'; }).join('');
+  }
+  function newStudent(name, level, voice) {
     var id = 's' + (state.nextId++);
-    state.students.push({ id: id, name: name, grade: grade, look: A.preset(state.students.length + 1), joined: new Date().toISOString(), code: newCode(state), pin: newPin() });
+    state.students.push({ id: id, name: name, level: level || 'middle', voice: voice || '', look: A.preset(state.students.length + 1), joined: new Date().toISOString(), code: newCode(state), pin: newPin() });
     return id;
   }
   function dropGroupAssign(sid, gid, id) {
@@ -186,6 +201,12 @@
     mixed: 'You thought it through and found a way to make that choice stronger.',
     risky: 'You looked honestly at a tough choice and found a better option.'
   };
+  var WRAP_EARLY = {
+    strong: 'You thought about it. You picked a step that helps.',
+    mixed: 'You thought about it. You found a way to make it better.',
+    risky: 'You looked at a hard choice. You found a better one.'
+  };
+  function wrapLine(kind) { return (D.level().id === 'early' ? WRAP_EARLY : WRAP)[kind]; }
   function rings(cls, n) {
     var c = '';
     for (var i = 1; i <= (n || 7); i++) c += '<circle cx="200" cy="200" r="' + (i * 28) + '"/>';
@@ -212,10 +233,11 @@
   /* ───────── read-aloud ─────────
      Uses the voices already on the device. It picks the most natural-sounding English voice it
      can find (the "Natural" voices in Edge, Google voices in Chrome, enhanced voices on Apple
-     devices), reads sentence by sentence so the pauses sound right, and lets the student choose
-     a different voice on their profile page. */
+     devices) unless a parent or teacher chose one for the student. It reads sentence by
+     sentence so the pauses sound right, and lights up each word on the page as it is read. */
+  var voiceName = '';        // the voice an adult chose for the student on this page ('' = best on this device)
   var Voice = {
-    key: null,
+    key: null, now: null, timers: [], bnd: {},
     ok: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
     list: function () {
       if (!this.ok) return [];
@@ -235,30 +257,100 @@
       if (l === want) s += 12; else if (l === 'en-us') s += 8;
       return s;
     },
-    best: function () {
-      var vs = this.list(), self = this;
+    sorted: function () { var self = this; return this.list().slice().sort(function (a, b) { return self.score(b) - self.score(a); }); },
+    nice: function (v) { return v.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, ''); },
+    /* the voice an adult chose, when this device has it; otherwise the best one here */
+    best: function (name) {
+      var vs = this.sorted();
       if (!vs.length) return null;
-      var saved = state.voice && vs.filter(function (v) { return v.name === state.voice; })[0];
-      return saved || vs.slice().sort(function (a, b) { return self.score(b) - self.score(a); })[0];
+      if (name == null) name = voiceName;
+      return (name && vs.filter(function (v) { return v.name === name; })[0]) || vs[0];
     },
-    stop: function () { if (this.ok) window.speechSynthesis.cancel(); this.key = null; this.paint(); },
-    toggle: function (key, parts) {
+    mark: function (el) {
+      if (this.now) this.now.classList.remove('is-now');
+      this.now = el || null;
+      if (el) el.classList.add('is-now');
+    },
+    clearTimers: function () { this.timers.forEach(function (t) { clearTimeout(t); }); this.timers = []; },
+    stop: function () { if (this.ok) window.speechSynthesis.cancel(); this.clearTimers(); this.mark(null); this.key = null; this.paint(); },
+    /* speech engines stumble on quote marks and separators, so read the words without them */
+    clean: function (t) { return String(t).replace(/[“”"]/g, '').replace(/\s*·\s*/g, ', ').replace(/\s*[—–]\s*/g, ', ').replace(/…/g, '.'); },
+    /* wrap each word of an element in its own span (once), so it can light up while it is read */
+    wordsIn: function (el) {
+      if (el.__w) return el.__w;
+      var out = [], nodes = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null), nd;
+      while ((nd = tw.nextNode())) if (/\S/.test(nd.nodeValue) && !nd.parentNode.closest('svg')) nodes.push(nd);
+      nodes.forEach(function (node) {
+        var frag = document.createDocumentFragment();
+        node.nodeValue.split(/(\s+)/).forEach(function (part) {
+          if (!part) return;
+          if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(part)); return; }
+          var sp = document.createElement('span');
+          sp.className = 'w'; sp.textContent = part;
+          frag.appendChild(sp); out.push(sp);
+        });
+        node.parentNode.replaceChild(frag, node);
+      });
+      return (el.__w = out);
+    },
+    /* items: text to say, or elements on the page to read and follow word by word */
+    toggle: function (key, items, opts) {
       if (!this.ok) { this.paint('Read-aloud isn’t available in this browser.'); return; }
       if (this.key === key) { this.stop(); return; }
-      window.speechSynthesis.cancel();
+      this.stop();
       this.key = key;
-      var self = this, v = this.best(), natural = v && this.score(v) >= 40, list = [];
-      parts.filter(Boolean).forEach(function (t) {
-        /* speech engines stumble on quote marks and separators, so read the words without them */
-        t = String(t).replace(/[“”"]/g, '').replace(/\s*·\s*/g, ', ').replace(/\s*[—–]\s*/g, ', ').replace(/…/g, '.');
-        (String(t).match(/[^.!?…]+[.!?…]+[”’"')]*|[^.!?…]+$/g) || [t]).forEach(function (x) { if (x.trim()) list.push(x.trim()); });
+      var self = this, v = this.best(opts && opts.voice), vn = v ? v.name : '', natural = v && this.score(v) >= 40, rate = natural ? 0.97 : 0.9, list = [];
+      (items || []).forEach(function (it) {
+        if (!it) return;
+        if (typeof it === 'string') {
+          var t = self.clean(it);
+          (t.match(/[^.!?]+[.!?]+[’')]*|[^.!?]+$/g) || [t]).forEach(function (x) { if (x.trim()) list.push({ text: x.trim() }); });
+          return;
+        }
+        var cur = null;
+        self.wordsIn(it).forEach(function (sp) {
+          var w = self.clean(sp.textContent).trim();
+          if (!/[A-Za-z0-9\u00C0-\u024F]/.test(w)) { if (cur && w) { cur.text += w.charAt(0); if (/[.!?]/.test(w)) cur = null; } return; }
+          if (!cur) list.push(cur = { text: '', words: [] });
+          if (cur.text) cur.text += ' ';
+          cur.words.push({ el: sp, at: cur.text.length, len: w.length });
+          cur.text += w;
+          if (/[.!?][’')]*$/.test(w)) cur = null;
+        });
       });
-      list.forEach(function (text, i) {
-        var u = new SpeechSynthesisUtterance(text);
+      if (!list.length) { this.key = null; this.paint(); return; }
+      list.forEach(function (seg, i) {
+        var u = new SpeechSynthesisUtterance(seg.text);
         if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
-        u.rate = natural ? 0.97 : 0.9; u.pitch = 1;
-        if (i === list.length - 1) u.onend = function () { if (self.key === key) { self.key = null; self.paint(); } };
-        u.onerror = function (ev) { if (ev.error !== 'canceled' && ev.error !== 'interrupted' && self.key === key) { self.key = null; self.paint('Your browser couldn’t find a voice. Check its text-to-speech settings.'); } };
+        u.rate = rate; u.pitch = 1;
+        u.onstart = function () {
+          if (self.key !== key) return;
+          self.clearTimers();
+          if (!seg.words) { self.mark(null); return; }
+          if (self.bnd[vn]) return;
+          /* until this voice shows that it reports each word, follow along at a reading pace */
+          var t = 0;
+          seg.words.forEach(function (w) {
+            self.timers.push(setTimeout(function () { if (self.key === key) self.mark(w.el); }, t));
+            t += (w.len * 58 + 95 + (/[,;:]$/.test(seg.text.substr(w.at, w.len)) ? 190 : 0)) / rate;
+          });
+        };
+        if (seg.words) u.onboundary = function (ev) {
+          if (self.key !== key || (ev.name && ev.name !== 'word')) return;
+          if (!self.bnd[vn]) { self.bnd[vn] = true; self.clearTimers(); }
+          var hit = null;
+          for (var j = 0; j < seg.words.length; j++) { if (seg.words[j].at <= ev.charIndex) hit = seg.words[j]; else break; }
+          if (hit) self.mark(hit.el);
+        };
+        u.onend = function () {
+          if (self.key !== key || i < list.length - 1) return;
+          self.clearTimers(); self.mark(null); self.key = null; self.paint();
+        };
+        u.onerror = function (ev) {
+          if (ev.error === 'canceled' || ev.error === 'interrupted' || self.key !== key) return;
+          self.clearTimers(); self.mark(null); self.key = null;
+          self.paint('Your browser couldn’t find a voice. Check its text-to-speech settings.');
+        };
         window.speechSynthesis.speak(u);
       });
       this.paint();
@@ -274,27 +366,42 @@
       var st = document.getElementById('voiceStatus');
       if (st) st.textContent = msg || '';
     },
-    tip: function () {
+    tip: function (name) {
       if (!this.ok) return 'Read-aloud isn’t available in this browser.';
-      var v = this.best();
+      var v = this.best(name || '');
       if (!v) return '';
-      return this.score(v) >= 40 ? 'This is a natural-sounding voice.'
+      return this.score(v) >= 40 ? 'This is one of the natural-sounding voices on this device.'
         : 'This device only has basic voices. For a natural voice, open ChoiceLab in Microsoft Edge or Google Chrome, or download an “Enhanced” voice in your iPhone, iPad or Mac settings (Accessibility → Spoken Content → Voices).';
     },
-    options: function () {
-      var self = this, cur = this.best(), vs = this.list().slice().sort(function (a, b) { return self.score(b) - self.score(a); });
-      if (!vs.length) return '<option value="">Best voice on this device</option>';
-      return vs.map(function (v) { return '<option value="' + esc(v.name) + '"' + (cur && cur.name === v.name ? ' selected' : '') + '>' + esc(v.name.replace(/^Microsoft |^Google /, '').replace(/ - .*$/, '')) + (self.score(v) >= 40 ? ' · natural' : '') + '</option>'; }).join('');
+    options: function (cur) {
+      var self = this, vs = this.sorted();
+      return '<option value="">Best voice on this device' + (vs.length ? ' (' + esc(self.nice(vs[0])) + ')' : '') + '</option>' +
+        vs.map(function (v) { return '<option value="' + esc(v.name) + '"' + (cur === v.name ? ' selected' : '') + '>' + esc(self.nice(v)) + (self.score(v) >= 40 ? ' · natural' : '') + '</option>'; }).join('');
+    },
+    label: function (name) {
+      var v = name && this.list().filter(function (x) { return x.name === name; })[0];
+      return v ? this.nice(v) : name ? 'best on this device (the chosen voice isn’t on this device)' : 'best on this device';
     }
   };
   if (Voice.ok) {
     Voice.list();
     window.speechSynthesis.onvoiceschanged = function () {
-      var sel = document.getElementById('voicePick'), tip = document.getElementById('voiceTip');
-      if (sel) sel.innerHTML = Voice.options();
-      if (tip) tip.textContent = Voice.tip();
+      Array.prototype.forEach.call(document.querySelectorAll('select.voice-pick'), function (sel) {
+        var cur = sel.value || sel.getAttribute('data-cur') || '';
+        sel.innerHTML = Voice.options(cur);
+        var tip = sel.closest('.voice-field').querySelector('.voice-tip');
+        if (tip) tip.textContent = Voice.tip(cur);
+      });
     };
   }
+  /* the voice picker adults use when they add a student and on the student's profile */
+  function voiceField(id, cur, attrs) {
+    return '<div class="field voice-field"><label for="' + id + '"><span>Read-aloud voice</span></label><div class="voice-row"><select id="' + id + '" name="voice" class="voice-pick" data-cur="' + esc(cur || '') + '"' + (attrs || '') + '>' + Voice.options(cur || '') + '</select>' +
+      '<button type="button" class="btn small ghost" data-act="voice-test" data-for="' + id + '">' + ICON.sound + ' Hear it</button></div>' +
+      '<p class="hint"><span class="voice-tip">' + esc(Voice.tip(cur || '')) + '</span> Voices belong to each device, so choose on the one your student will use.</p></div>';
+  }
+  /* marks text the Listen button reads aloud; `say` is spoken just before it and not shown */
+  function rd(key, say) { return ' data-read="' + key + '"' + (say ? ' data-say="' + esc(say) + '"' : ''); }
   function speakBtn(key, label, cls) {
     return '<button type="button" class="speak ' + (cls || '') + '" data-act="speak" data-speak="' + key + '" data-label="' + esc(label) + '" aria-pressed="false">' + ICON.sound + '<span>' + esc(label) + '</span></button>';
   }
@@ -312,6 +419,8 @@
   var folds = {}, foldsFor = ''; // which fold-away sections are open on the current page
   var joinCode = '';         // access code carried in by a sign-in link (#/join/CODE), the link a QR code will hold
   var showPin = null;        // the student whose PIN an adult has chosen to show on this page
+  var previewLevel = 'middle'; // the grade level adults are previewing at
+  var lockNote = false;      // a members-only preview was just refused: say so on the Pricing page
   var pendingAssign = false; // "Assign practice" was tapped on a card: open the next page at its assign list
   function route() {
     var h = location.hash.replace(/^#\/?/, '');
@@ -340,6 +449,14 @@
     if (r.name === 'home' || r.name === 'student' || r.name === 'parent' || r.name === 'teacher') lastRole = r.name;
     if (!(r.name === 'student' && r.a === 'profile')) draft = null;
     lookNow = null;
+    /* whose grade level and voice this page uses */
+    var forSt = (r.name === 'student' || r.name === 'practice' || r.name === 'done') ? activeStudent()
+      : r.name === 'parent' && r.a ? student(r.a) : r.name === 'teacher' && r.a === 's' ? student(r.b) : null;
+    var adultPage = r.name === 'parent' || r.name === 'teacher';
+    if (forSt && adultPage) previewLevel = levelOf(forSt);
+    if (r.name === 'home') previewLevel = 'middle';
+    D.setLevel(r.name === 'preview' || r.name === 'library' ? previewLevel : forSt ? levelOf(forSt) : 'middle');
+    voiceName = forSt && !adultPage ? (forSt.voice || state.voice || '') : '';
     if (r.name === 'student') { nav = 'student'; lookNow = lookOf(activeStudent()); html = r.a === 'profile' ? viewProfileEdit() : viewStudent(); }
     else if (r.name === 'practice') { nav = 'student'; lookNow = lookOf(activeStudent()); html = viewPlay(r.a, 'practice'); }
     else if (r.name === 'preview') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewPlay(r.a, 'preview'); }
@@ -347,6 +464,7 @@
     else if (r.name === 'library') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewLibrary(); }
     else if (r.name === 'parent') { nav = 'parent'; lookNow = r.a ? lookOf(student(r.a)) : null; html = r.a ? viewParentStudent(r.a) : viewParent(); }
     else if (r.name === 'teacher') { nav = 'teacher'; lookNow = r.a === 's' ? lookOf(student(r.b)) : null; html = r.a === 'g' ? viewTeacherGroup(r.b) : r.a === 's' ? viewTeacherStudent(r.b) : viewTeacher(); }
+    else if (r.name === 'pricing') { nav = 'pricing'; html = viewPricing(); }
     else html = viewHome();
     if (html == null) return; // a view redirected
     if (r.name !== 'practice' && r.name !== 'preview') { play = null; if (r.name !== 'done') lastPage = here; }
@@ -406,7 +524,7 @@
       '</section>' +
 
       '<section class="block"><div class="block-head"><h2>Try a scenario</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
-        '<div class="pgrid">' + D.featured.map(previewCard).join('') + '</div></section>' +
+        '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>' +
 
       '<section class="panel libcta"><div><h2>' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics</h2>' +
         '<p>Students see only the practices assigned to them, plus any optional ones a parent or teacher makes available. Parents and teachers can browse everything.</p>' +
@@ -419,18 +537,26 @@
   }
 
   /* ───────── LIBRARY (parents and teachers) ───────── */
+  function levelTabs(act, cur) {
+    return '<div class="filter ltabs" role="group" aria-label="Choose a grade level">' + D.levels.map(function (l) {
+      return '<button type="button" class="fchip' + (cur === l.id ? ' is-on' : '') + '" data-act="' + act + '" data-level="' + l.id + '" aria-pressed="' + (cur === l.id) + '">' + l.name + ' · ' + l.grades + '</button>';
+    }).join('') + '</div>';
+  }
   function viewLibrary() {
     var topics = D.topics.filter(function (t) { return libGroup === 'all' || t.group === libGroup; });
     return '<div class="page">' +
       '<div class="ptop">' + backBtn(lastRole === 'parent' ? '#/parent' : lastRole === 'teacher' ? '#/teacher' : '#/') + '</div>' +
       '<section class="phead"><p class="eyebrow">For parents and teachers</p><h1>Scenario library</h1>' +
-        '<p class="lede">' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics. Preview any of them here. To assign one, open a student’s profile or a class and use “Assign practice.”</p></section>' +
+        '<p class="lede">' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics, each written at three grade levels. ' +
+          (LOCKED ? 'Members can preview every scenario. <a href="#/pricing">See pricing</a>.' : 'Preview any of them here.') + ' To assign one, open a student’s profile or a class and use “Assign practice.”</p></section>' +
       groupTabs('lib-group', libGroup, true) +
+      '<p class="pick-type lvl-label">Grade level to preview</p>' + levelTabs('lib-level', previewLevel) +
       topics.map(function (t) {
         return '<section class="block lib-topic"><div class="block-head"><h2>' + esc(t.name) + '</h2><p>' + esc(D.group(t.group).name) + '</p></div><div class="rows">' +
           D.scenarios.filter(function (s) { return s.topic === t.id; }).map(function (s) {
             return '<article class="row">' + art(s.id, 'art-thumb') + '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + ICON.pin + esc(s.place) + '</p></div>' +
-              '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a></article>';
+              (canPreview(s.id) ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>'
+                : '<a class="btn small quiet lockbtn" href="#/pricing">' + ICON.lock + ' Members only</a>') + '</article>';
           }).join('') + '</div></section>';
       }).join('') +
     '</div>';
@@ -440,7 +566,7 @@
     var g = D.group(assignGroup) || D.groups[0];
     return '<p class="pick-type">Type of practice</p>' + groupTabs('assign-group', g.id) + '<p class="hint gblurb"><strong>' + esc(g.name) + '.</strong> ' + esc(g.blurb) + '</p><div class="agroups">' + D.topics.filter(function (t) { return t.group === g.id; }).map(function (t) {
       var rows = D.scenarios.filter(function (s) { return s.topic === t.id; }).map(function (s) {
-        return '<li class="arow">' + art(s.id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(s.title) + '</strong><span>' + esc(s.ask) + ' <a href="#/preview/' + s.id + '">Preview</a></span></span>' + rowBtns(s) + '</li>';
+        return '<li class="arow">' + art(s.id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(s.title) + '</strong><span>' + esc(s.ask) + (canPreview(s.id) ? ' <a href="#/preview/' + s.id + '">Preview</a>' : '') + '</span></span>' + rowBtns(s) + '</li>';
       }).join('');
       return '<div class="agroup"><h3>' + chip(t.id) + '</h3><ul>' + rows + '</ul></div>';
     }).join('') + '</div>';
@@ -496,9 +622,9 @@
       '<p class="eyebrow">Student practice</p><h1>Who’s practicing?</h1><p class="lede">Pick your profile. Your progress is saved to it, and the adults who support you see the same profile.</p>' +
       '<div class="who">' + state.students.map(function (s) {
         var n = doneList(s.id).length;
-        return '<button type="button" class="who-card" data-act="pick-student" data-id="' + s.id + '">' + avatar(s, 'lg') + '<strong>' + esc(s.name) + '</strong><span>' + esc(s.grade) + ' · ' + plural(n, 'practice') + ' done</span></button>';
+        return '<button type="button" class="who-card" data-act="pick-student" data-id="' + s.id + '">' + avatar(s, 'lg') + '<strong>' + esc(s.name) + '</strong><span>' + gradeText(s) + ' · ' + plural(n, 'practice') + ' done</span></button>';
       }).join('') + '</div>' +
-      '<p class="hint">Not on the list? A parent or teacher can add you from their view.</p>' +
+      '<p class="hint">Not on the list? A parent or teacher can add you from their view. To change who is practicing on this device, a parent or teacher opens that student’s profile and taps “Open practice.”</p>' +
     '</section></div>';
   }
   function viewStudentSignIn() {
@@ -537,9 +663,9 @@
       : '<section class="upnext all-done">' + rings('', 8) + '<div><p class="eyebrow">' + (done.length ? 'All caught up' : 'Nothing assigned yet') + '</p><h2>' + (done.length ? 'You’ve finished everything assigned to you.' : 'Your practices will show up here.') + '</h2><p>' + (done.length ? 'You can practice one again below to try a different choice.' : 'Ask your parent or teacher to assign your first practice.') + '</p></div></section>';
     return '<div class="page">' +
       '<section class="me">' + ringAvatar(st, 'xl', pct, done.length + ' of ' + total + ' practices done') +
-        '<div class="me-main"><p class="eyebrow">' + esc(st.grade) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
+        '<div class="me-main"><p class="eyebrow">' + gradeText(st) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
-        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a><button type="button" class="btn small quiet" data-act="switch-student">' + (ACCESS ? 'Sign out' : 'Switch student') + '</button></div>' +
+        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (ACCESS ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
       '</section>' + up +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
@@ -556,9 +682,8 @@
   function viewProfileEdit() {
     var st = activeStudent();
     if (!st) { go('#/student'); return null; }
-    if (!draft) draft = { name: st.name, grade: st.grade, look: Object.assign({}, st.look) };
+    if (!draft) draft = { name: st.name, look: Object.assign({}, st.look) };
     var O = A.options, L = draft.look;
-    var grades = ['Grade 4', 'Grade 5', 'Grade 6', 'Grade 7', 'Grade 8', 'Grade 9', 'Grade 10'];
     var presets = '';
     for (var i = 0; i < A.avatarCount; i++) presets += '<button type="button" class="preset" data-act="preset" data-i="' + i + '" aria-label="Start from character ' + (i + 1) + '"><span class="avatar md">' + A.avatar(i, '') + '</span></button>';
     return '<div class="page"><a class="back" href="#/student">' + ICON.back + ' Back to my practice</a>' +
@@ -569,8 +694,7 @@
           '<p class="hint">This is who you’ll see in your scenarios and in the picture for each choice. Your parent and teacher see the same character on your progress page.</p>' +
         '</div></div>' +
         '<div class="maker-opts">' +
-          '<div class="maker-about"><label class="field"><span>Name</span><input name="name" maxlength="40" required value="' + esc(draft.name) + '" autocomplete="off"></label>' +
-            '<label class="field"><span>Grade</span><select name="grade">' + grades.map(function (g) { return '<option' + (g === draft.grade ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></label></div>' +
+          '<div class="maker-about one"><label class="field"><span>Name</span><input name="name" maxlength="40" required value="' + esc(draft.name) + '" autocomplete="off"></label></div>' +
           '<fieldset class="field"><legend>Quick start</legend><div class="presets">' + presets + '</div></fieldset>' +
           swatches('skin', O.skin, L.skin, 'Skin tone') +
           '<fieldset class="field"><legend>Hair or head covering</legend><div class="hairs">' + O.hair.map(function (h) {
@@ -583,15 +707,13 @@
           swatches('tc', O.tc, L.tc, 'Top colour') +
           '<fieldset class="field"><legend>Glasses</legend><div class="optchips"><label class="optchip"><input type="checkbox" name="glasses"' + (L.glasses ? ' checked' : '') + '><span>I wear glasses</span></label></div></fieldset>' +
           swatches('bg', O.bg, L.bg || O.bg[0], 'Background') +
-          '<div class="field voice-field"><label for="voicePick"><span>Read-aloud voice</span></label><div class="voice-row"><select id="voicePick" name="voice">' + Voice.options() + '</select>' +
-            '<button type="button" class="btn small ghost" data-act="voice-test">' + ICON.sound + ' Hear it</button></div><p class="hint" id="voiceTip">' + esc(Voice.tip()) + '</p></div>' +
         '</div>' +
         '<div class="actions maker-actions"><button class="btn primary" type="submit">Save my character</button><a class="btn ghost" href="#/student">Cancel</a></div>' +
       '</form></div>';
   }
   function readMaker(f) {
     var g = function (n) { var el = f.querySelector('input[name=' + n + ']:checked'); return el ? el.value : draft.look[n]; };
-    draft.name = f.elements.name.value; draft.grade = f.elements.grade.value;
+    draft.name = f.elements.name.value;
     draft.look = { skin: g('skin'), hair: g('hair'), hc: g('hc'), top: g('top'), tc: g('tc'), bg: g('bg'), glasses: f.elements.glasses.checked ? 1 : 0 };
   }
   function paintMaker() {
@@ -611,8 +733,9 @@
     if (!s) { go(mode === 'practice' ? '#/student' : '#/'); return null; }
     if (mode === 'practice' && (!st || !canSee(st.id, id))) { go('#/student'); return null; }
     if (mode === 'practice') { var lock = openOne(st.id); if (lock && lock !== id) { go('#/student'); return null; } }
+    if (mode === 'preview' && !canPreview(id)) { lockNote = true; go('#/pricing'); return null; }
     if (!play || play.id !== id || play.mode !== mode) {
-      play = { id: id, mode: mode, step: 1, sel: null, note: '', first: mode === 'practice' && !isDone(st.id, id) };
+      play = { id: id, mode: mode, step: 1, sel: null, note: '', value: null, first: mode === 'practice' && !isDone(st.id, id) };
       if (mode === 'practice' && isStarted(st.id, id)) {
         var lt = rec(st.id, id).tries, lc = lt[lt.length - 1].c;
         if (choiceOf(s, lc)) { play.sel = lc; play.step = 3; }
@@ -625,21 +748,21 @@
     return mode === 'practice' ? '<a class="back" href="#/student">' + ICON.back + ' My practice</a>' : backBtn(lastPage);
   }
   function playTop(mode, n) {
-    return '<div class="play-top' + (n > 5 ? ' done' : '') + '">' + (n > 5 ? '<p class="cmp-step">Scenario complete (5/5)</p>' : backLink(mode)) + stepper(n) + '</div>' +
-      (mode === 'preview' && n < 5 ? '<p class="banner">You’re previewing. Nothing is saved. <a href="#/student">Start practicing as a student</a></p>' : '');
+    return '<div class="play-top' + (n > 5 ? ' done' : '') + '">' + (n > 5 ? '<p class="cmp-step"><span' + rd('complete') + '>Scenario complete</span> (5/5)</p>' : backLink(mode)) + stepper(n) + '</div>' +
+      (mode === 'preview' && n < 5 ? '<p class="banner lvl-banner"><span>You’re previewing. Nothing is saved.</span><label class="lvl-pick"><span>Grade level</span><select id="previewLevel">' + levelOptions(previewLevel) + '</select></label></p>' : '');
   }
   function scnHead(s) {
     return '<header class="scn-head">' + art(s.id, 'art-play') +
-      '<div class="scn-meta">' + chip(s.topic) + '<h1 class="scn-title step-title" tabindex="-1">' + esc(s.title) + '</h1><p class="place">' + ICON.pin + esc(s.place) + '</p></div></header>';
+      '<div class="scn-meta">' + chip(s.topic) + '<h1 class="scn-title step-title" tabindex="-1"' + rd('scenario') + '>' + esc(s.title) + '</h1><p class="place">' + ICON.pin + esc(s.place) + '</p></div></header>';
   }
   /* 1 · Situation */
   function playSituation(s) {
     var mode = play.mode;
     return '<div class="page play">' + playTop(mode, 1) +
-      (s.note ? '<p class="banner note"><strong>Heads up:</strong> ' + esc(s.note) + ' <a href="' + (mode === 'practice' ? '#/student' : esc(lastPage)) + '">Skip this one</a></p>' : '') +
+      (s.note ? '<p class="banner note"><strong>Heads up:</strong> <span' + rd('scenario') + '>' + esc(s.note) + '</span> <a href="' + (mode === 'practice' ? '#/student' : esc(lastPage)) + '">Skip this one</a></p>' : '') +
       scnHead(s) +
-      '<section class="scn-card" aria-label="The situation"><div class="scn-card-top"><h2>The situation</h2>' + speakBtn('scenario', 'Listen') + '</div>' +
-        '<p class="scn-text">' + said(s.text) + '</p></section>' +
+      '<section class="scn-card readbox" aria-label="The situation"><div class="scn-card-top"><h2>The situation</h2>' + speakBtn('scenario', 'Listen') + '</div>' +
+        '<p class="scn-text"' + rd('scenario') + '>' + said(s.text) + '</p></section>' +
       '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
       '<p class="pick-status">Read or listen first. Then choose what you would do.</p>' +
       '<div class="action-bar"><button type="button" class="btn primary big" data-act="step" data-to="2">Next: your choice ' + ICON.arrow + '</button></div>' +
@@ -651,13 +774,14 @@
     return '<div class="page play">' + playTop(mode, 2) +
       '<section class="recap">' + art(s.id, 'art-mini') + '<div><p class="eyebrow">' + esc(s.title) + '</p><p>' + said(s.text) + '</p></div></section>' +
       '<form id="choiceForm" class="choose" novalidate>' +
-        '<div class="ask-row"><h1 class="scn-ask step-title" id="askTitle" tabindex="-1">' + esc(s.ask) + '</h1>' + speakBtn('choices', 'Hear the choices') + '</div>' +
+        '<section class="readbox choose-box" aria-label="The question and your choices">' +
+        '<div class="ask-row"><h1 class="scn-ask step-title" id="askTitle" tabindex="-1"' + rd('choices') + '>' + esc(s.ask) + '</h1>' + speakBtn('choices', 'Hear the choices') + '</div>' +
         '<div class="choices" role="radiogroup" aria-labelledby="askTitle">' + s.choices.map(function (c, i) {
           var on = play.sel === c.id;
           return '<label class="choice' + (on ? ' is-selected' : '') + '"><input type="radio" name="choice" value="' + c.id + '"' + (on ? ' checked' : '') + '>' +
             choiceArt(s, c, 'art-choice') +
-            '<span class="choice-main"><span class="key" aria-hidden="true">' + 'ABC'[i] + '</span><span class="choice-text">' + esc(c.label) + '</span></span><span class="tick" aria-hidden="true">' + ICON.check + '</span></label>';
-        }).join('') + '</div>' +
+            '<span class="choice-main"><span class="key" aria-hidden="true">' + 'ABC'[i] + '</span><span class="choice-text"' + rd('choices', 'Choice ' + 'ABC'[i] + '.') + '>' + esc(c.label) + '</span></span><span class="tick" aria-hidden="true">' + ICON.check + '</span></label>';
+        }).join('') + '</div></section>' +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
         '<p id="pickStatus" class="pick-status" role="status" aria-live="polite">' + pickText(s) + '</p>' +
         '<div class="retry-row"><button type="button" class="btn ghost block" data-act="step" data-to="1">Back to the situation</button></div>' +
@@ -675,7 +799,7 @@
       var st = activeStudent(), q = queue(st.id).filter(function (id) { return id !== s.id; });
       return q.length ? { href: '#/practice/' + q[0], label: 'Continue to next scenario', sub: D.scenario(q[0]).title } : { href: '#/done', label: 'Finish practice', sub: 'See how you did' };
     }
-    var ids = D.scenarios.map(function (x) { return x.id; }), order = D.featured.concat(ids.filter(function (x) { return D.featured.indexOf(x) < 0; }));
+    var ids = D.scenarios.map(function (x) { return x.id; }).filter(canPreview), order = D.featured.concat(ids.filter(function (x) { return D.featured.indexOf(x) < 0; }));
     var n = order[(order.indexOf(s.id) + 1) % order.length];
     return { href: '#/preview/' + n, label: 'Try another scenario', sub: D.scenario(n).title };
   }
@@ -687,13 +811,13 @@
   function playOutcome(s) {
     var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode;
     return '<div class="page play reflect outcome kind-' + c.kind + '">' + playTop(mode, 3) +
-      '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1">' + lets(esc(K.heading)) + '</h1></div>' + speakBtn('outcome', 'Listen') + '</div>' +
+      '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1"' + rd('outcome') + '>' + lets(esc(K.heading)) + '</h1></div>' + speakBtn('outcome', 'Listen') + '</div>' +
       '<section class="cause" aria-label="Your choice and what could happen">' +
-        '<figure class="cause-fig">' + choiceArt(s, c, 'art-cause') + '<figcaption><b>Your choice</b><span>' + esc(c.label) + '</span></figcaption></figure>' +
+        '<figure class="cause-fig">' + choiceArt(s, c, 'art-cause') + '<figcaption><b>Your choice</b><span' + rd('outcome', 'You chose:') + '>' + esc(c.label) + '</span></figcaption></figure>' +
         '<span class="cause-arrow" aria-hidden="true">' + ICON.ripple + ICON.arrow + '</span>' +
         '<figure class="cause-fig effect">' + effectArt(s, c, 'art-cause') + '<figcaption><b>What could happen</b>' + tone(c.kind) + '</figcaption></figure>' +
       '</section>' +
-      '<section class="rcard impact"><h2>Why that could happen</h2><p>' + said(c.impact) + '</p></section>' +
+      '<section class="rcard impact readbox"><h2' + rd('outcome') + '>Why that could happen</h2><p' + rd('outcome') + '>' + said(c.impact) + '</p></section>' +
       (s.resource ? '<p class="resource">Learn more with a trusted adult: <a href="' + esc(s.resource.url) + '" target="_blank" rel="noopener">' + esc(s.resource.label) + '</a></p>' : '') +
       '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
       '<div class="retry-row"><button type="button" class="btn ghost block" data-act="retry">Try a different choice</button></div>' +
@@ -701,47 +825,85 @@
         '<button type="button" class="btn primary big" data-act="step" data-to="4">Next: reflect ' + ICON.arrow + '</button></div>' +
     '</div>';
   }
-  /* 4 · Reflect: the student writes at least ten words before they can finish */
+  /* 4 · Reflect: the student writes at least ten words and chooses what mattered most before they can finish */
   var REFLECT_ASK = {
-    strong: 'Why did you choose that? What would help you do it when it’s real?',
-    mixed: 'Why did you choose that? What could you add next time to make it stronger?',
-    risky: 'Why did you choose that? What might you do differently next time?'
+    middle: {
+      strong: 'Why did you choose that? What would help you do it when it’s real?',
+      mixed: 'Why did you choose that? What could you add next time to make it stronger?',
+      risky: 'Why did you choose that? What might you do differently next time?'
+    },
+    upper: {
+      strong: 'Why did you pick that? What would help you do it in real life?',
+      mixed: 'Why did you pick that? What could you add next time?',
+      risky: 'Why did you pick that? What could you do instead next time?'
+    },
+    early: {
+      strong: 'Why did you pick that? When could you do it?',
+      mixed: 'Why did you pick that? What else could you do?',
+      risky: 'Why did you pick that? What could you do next time?'
+    }
   };
-  function reflectQ(c) { return REFLECT_ASK[c.kind] || REFLECT_ASK.mixed; }
+  var VALUE_ASK = { middle: 'What mattered most to you in that moment?', upper: 'What mattered most to you?', early: 'What was most important to you?' };
+  var STARTER = { middle: 'I chose that because… Next time I could…', upper: 'I picked that because… Next time I could…', early: 'I picked that because… Next time I can…' };
+  function reflectQ(c) { var q = REFLECT_ASK[D.level().id] || REFLECT_ASK.middle; return q[c.kind] || q.mixed; }
   function countText(n) {
-    return n >= MIN_WORDS ? '<strong>' + n + ' words.</strong> You’re ready to finish.' : n + ' of ' + MIN_WORDS + ' words. ' + (n ? 'Keep going.' : 'Write at least ' + MIN_WORDS + ' words to finish.');
+    return n >= MIN_WORDS ? '<strong>' + n + ' words.</strong> That’s enough.'
+      : '<b class="wc-num">' + n + '/' + MIN_WORDS + ' words.</b> ' + (n ? 'Keep going.' : 'Write at least ' + MIN_WORDS + ' words.');
+  }
+  function reflectReady() { return play.mode !== 'practice' || (words(play.note) >= MIN_WORDS && !!play.value); }
+  function valueNeed() { return play.value ? ICON.check + ' Chosen' : 'Choose one' + (play.mode === 'practice' ? ' to finish' : ''); }
+  function needText() {
+    if (play.mode !== 'practice') return 'Students write ' + MIN_WORDS + ' words and choose one word before they can finish. In a preview you can skip both.';
+    var left = MIN_WORDS - words(play.note), bits = [];
+    if (left > 0) bits.push('write ' + left + ' more ' + (left === 1 ? 'word' : 'words'));
+    if (!play.value) bits.push('choose one word for what mattered most');
+    return bits.length ? '<b class="need">To finish:</b> ' + bits.join(', and ') + '.' : '<strong>You’re ready.</strong> Tap “Finish scenario.”';
+  }
+  /* keep the word count, the “Choose one” tag and the Finish button in step with what the student has done */
+  function paintReflect() {
+    var n = words(play.note), wc = document.getElementById('wordCount'), b = document.getElementById('finishBtn');
+    var need = document.getElementById('finishNeed'), vn = document.getElementById('valueNeed'), vb = document.getElementById('valuesBox');
+    if (wc) { wc.innerHTML = countText(n); wc.classList.toggle('is-ready', n >= MIN_WORDS); }
+    if (b) b.disabled = !reflectReady();
+    if (need) need.innerHTML = needText();
+    if (vn) vn.innerHTML = valueNeed();
+    if (vb) vb.classList.toggle('is-chosen', !!play.value);
+    Array.prototype.forEach.call(document.querySelectorAll('.pill'), function (p) {
+      var on = p.getAttribute('data-value') === play.value;
+      p.classList.toggle('is-on', on); p.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
   function playReflect(s) {
-    var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode, st = activeStudent();
-    var r = mode === 'practice' && st ? rec(st.id, s.id) : null, n = words(play.note), must = mode === 'practice';
-    var values = r
-      ? '<section class="values"><h2>What mattered most to you in that moment?</h2><p class="hint">Optional. Tap one.</p><div class="pills">' + D.values.map(function (v) {
-          var on = r.value === v;
-          return '<button type="button" class="pill' + (on ? ' is-on' : '') + '" data-act="value" data-value="' + esc(v) + '" aria-pressed="' + !!on + '">' + esc(v) + '</button>';
-        }).join('') + '</div></section>' : '';
+    var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode, n = words(play.note), must = mode === 'practice', lv = D.level().id;
+    var values = '<section class="values' + (play.value ? ' is-chosen' : '') + '" id="valuesBox"><div class="values-head"><h2' + rd('reflect') + '>' + VALUE_ASK[lv] + '</h2>' +
+      '<span class="must" id="valueNeed">' + valueNeed() + '</span></div>' +
+      '<div class="pills" role="group" aria-label="Choose one">' + D.values.map(function (v, i) {
+        var on = play.value === v;
+        return '<button type="button" class="pill' + (on ? ' is-on' : '') + '" data-act="value" data-value="' + esc(v) + '" aria-pressed="' + on + '"' + rd('reflect', i ? '' : 'Choose one.') + '>' + esc(v) + '</button>';
+      }).join('') + '</div></section>';
     return '<div class="page play reflect think kind-' + c.kind + '">' + playTop(mode, 4) +
       choseCard(s, c) +
       '<div class="reflect-head"><div><p class="eyebrow">Reflect</p><h1 class="reflect-title step-title" tabindex="-1">Think it through.</h1></div>' + speakBtn('reflect', 'Listen') + '</div>' +
-      '<section class="rcard next"><h2>' + K.nextLabel + '</h2><p>' + said(c.next) + '</p></section>' +
+      '<section class="rcard next readbox"><h2' + rd('reflect') + '>' + K.nextLabel + '</h2><p' + rd('reflect') + '>' + said(c.next) + '</p>' +
+        '<label class="rform-q" for="reflectText"' + rd('reflect') + '>' + reflectQ(c) + '</label></section>' +
       '<form id="reflectForm" class="rform" novalidate>' +
-        '<label class="rform-q" for="reflectText">' + reflectQ(c) + '</label>' +
-        '<p class="hint" id="reflectHint">' + (must ? 'Write at least ' + MIN_WORDS + ' words in your own words to finish. There are no wrong answers.' : 'Students write at least ' + MIN_WORDS + ' words here before they can finish. In a preview you can skip it.') + '</p>' +
-        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="I chose that because… Next time I could…">' + esc(play.note) + '</textarea>' +
+        '<p class="hint" id="reflectHint"' + rd('reflect') + '>' + (must ? 'Write at least ' + MIN_WORDS + ' words in your own words. There are no wrong answers.' : 'Students write at least ' + MIN_WORDS + ' words here before they can finish. In a preview you can skip it.') + '</p>' +
+        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + STARTER[lv] + '">' + esc(play.note) + '</textarea>' +
         '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p>' +
         values +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
+        '<p id="finishNeed" class="pick-status need-line" role="status" aria-live="polite">' + needText() + '</p>' +
         '<div class="retry-row"><button type="button" class="btn ghost block" data-act="step" data-to="3">Back to what could happen</button></div>' +
         '<div class="action-bar two"><button type="button" class="btn ghost" data-act="step" data-to="3">Back</button>' +
-          '<button type="submit" class="btn primary big" id="finishBtn"' + (must && n < MIN_WORDS ? ' disabled' : '') + '>Finish scenario ' + ICON.arrow + '</button></div>' +
+          '<button type="submit" class="btn primary big" id="finishBtn"' + (reflectReady() ? '' : ' disabled') + '>Finish scenario ' + ICON.arrow + '</button></div>' +
       '</form></div>';
   }
   /* 5 · Complete: a message for this scenario and this choice, credit, and the student's own words */
   function wrapUp(s) {
     var c = choiceOf(s, play.sel), mode = play.mode, st = activeStudent();
-    var r = mode === 'practice' && st ? rec(st.id, s.id) : null;
     var again = mode === 'practice' && !(play.first && doneList(st.id).length < 2);
-    var w = { c: c, value: r && r.value, note: play.note, total: mode === 'practice' ? credits(st.id) : null,
-      title: ['You made it through ' + (again ? 'another' : 'a'), 'real-life moment.'], sum: WRAP[c.kind],
+    var w = { c: c, value: play.value, note: play.note, total: mode === 'practice' ? credits(st.id) : null,
+      title: ['You made it through ' + (again ? 'another' : 'a'), 'real-life moment.'], sum: wrapLine(c.kind),
       foot: 'Credits celebrate practice, not perfect answers.' };
     if (mode === 'preview') { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'What a student earns for each finished practice. Nothing is saved in a preview.'; }
     else if (play.first) { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'Earned for practicing a thoughtful next step.'; }
@@ -755,19 +917,19 @@
     var cap = best === c ? 'What your choice can lead to' : 'Next time you could: ' + esc(best.label);
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
     return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
-      '<header class="cmp-head"><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1">' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
-      '<p class="cmp-sum">You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '<span>' + w.sum + ' ' + said(c.close) + '</span></p>' +
+      '<header class="cmp-head"><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
+      '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span><span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span></p></div>' +
       '<p class="cmp-listen">' + speakBtn('complete', 'Listen') + '</p>' +
       '<figure class="cmp-fig"><span class="art art-hero">' + A.effectPic(s, best, lookNow, 'Picture: ' + (best === c ? 'what your choice can lead to' : 'what a stronger step can lead to')) + '</span><figcaption>' + cap + '</figcaption></figure>' +
       '<section class="credit" aria-label="Courage Credits"><span class="sparks" aria-hidden="true">' + ICON.sparks + '</span><span class="sparks r" aria-hidden="true">' + ICON.sparks + '</span>' +
-        '<p class="credit-amt">' + w.amount + '</p><p class="credit-why">' + w.why + '</p>' +
-        (w.total != null ? '<p class="credit-total">Your total: ' + w.total + '</p>' : '') + '</section>' +
-      '<section class="yours">' + ICON.bubble + '<div class="yours-main"><h2>Your reflection</h2>' +
-        (w.note ? '<p class="yours-text">' + esc(w.note) + '</p>' : '<p class="yours-text muted">Students see their own written reflection here.</p>') +
-        (w.value ? '<p class="yours-value">What mattered most to you: <strong>' + esc(w.value) + '</strong></p>' : '') + '</div></section>' +
+        '<p class="credit-amt"' + rd('complete') + '>' + w.amount + '</p><p class="credit-why"' + rd('complete') + '>' + w.why + '</p>' +
+        (w.total != null ? '<p class="credit-total"' + rd('complete') + '>Your total: ' + w.total + '</p>' : '') + '</section>' +
+      '<section class="yours">' + ICON.bubble + '<div class="yours-main"><h2' + rd('complete') + '>Your reflection</h2>' +
+        (w.note ? '<p class="yours-text"' + rd('complete') + '>' + esc(w.note) + '</p>' : '<p class="yours-text muted">Students see their own written reflection here.</p>') +
+        (w.value ? '<p class="yours-value"' + rd('complete') + '>What mattered most to you: <strong>' + esc(w.value) + '</strong></p>' : '') + '</div></section>' +
       '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
       '<div class="cmp-actions"><a class="btn primary big" href="' + nx.href + '"><span>' + nx.label + '<small>' + esc(nx.sub) + '</small></span>' + ICON.arrow + '</a>' + away + '</div>' +
-      '<p class="cmp-foot"><span>' + w.foot + '</span></p>' +
+      '<p class="cmp-foot"><span' + rd('complete') + '>' + w.foot + '</span></p>' +
       (mode === 'preview' ? '<p class="after-note">Like it? <a href="#/student">Start practicing as a student</a> to save progress.</p>' : '') +
     '</div>';
   }
@@ -786,9 +948,11 @@
     var text = f.elements.note.value.replace(/\s+/g, ' ').trim().slice(0, 600);
     if (play.mode === 'practice') {
       if (words(text) < MIN_WORDS) { f.elements.note.focus(); return; }
+      if (!play.value) { var vb = document.getElementById('valuesBox'); if (vb) vb.scrollIntoView({ block: 'center' }); return; }
       var st = activeStudent(), r = rec(st.id, play.id);
       if (!r || !r.tries.length) return;
       r.tries[r.tries.length - 1].note = text;
+      r.value = play.value;
       delete r.open;
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
       save();
@@ -828,16 +992,17 @@
       '<div class="kids">' + family().map(function (s) {
         var done = doneList(s.id).length, w = waiting(s.id).length, total = scopeCount(s.id), pct = total ? Math.round(done / total * 100) : 0;
         return '<article class="kid">' + ringAvatar(s, 'xl', pct, done + ' of ' + total + ' practices done') +
-          '<div class="kid-main"><h2><a href="#/parent/' + s.id + '">' + esc(s.name) + '</a></h2><p class="kid-grade">' + esc(s.grade) + '</p>' +
+          '<div class="kid-main"><h2><a href="#/parent/' + s.id + '">' + esc(s.name) + '</a></h2><p class="kid-grade">' + gradeText(s) + '</p>' +
             '<p class="kid-stats"><strong>' + done + '</strong> ' + (done === 1 ? 'practice' : 'practices') + ' done' + (w ? ' · ' + w + ' assigned and waiting' : '') + '</p>' +
             '<p class="kid-last">' + lastPracticed(s.id) + '</p></div>' +
           '<div class="kid-acts"><a class="btn small primary" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>' +
             '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile ' + ICON.arrow + '</a></div></article>';
       }).join('') + '</div>' +
-      '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile they can open from the Student view. They can change their own name and make their character look like them.</p>' +
-        '<div class="add-row"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
-        '<label class="field"><span>Grade</span><select name="grade"><option>Grade 4</option><option>Grade 5</option><option selected>Grade 6</option><option>Grade 7</option><option>Grade 8</option><option>Grade 9</option><option>Grade 10</option></select></label>' +
-        '<button class="btn primary" type="submit">Add student</button></div></form>' +
+      '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
+        '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
+        '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
+        voiceField('newVoice', '') +
+        '<div class="actions"><button class="btn primary" type="submit">Add student</button></div></form>' +
     '</div>';
   }
   function historyItem(st, s, tag) {
@@ -904,9 +1069,10 @@
       '<div class="ptop">' + ctx.top + '</div>' +
       '<section class="profile">' + avatar(st, 'xxl') +
         '<div class="profile-main"><p class="eyebrow">Student profile</p><h1>' + esc(st.name) + '</h1>' +
-          '<p class="profile-meta">' + esc(st.grade) + ' · Practicing since ' + new Date(st.joined).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + lastPracticed(sid) + ' · ' + credits(sid) + ' Courage Credits</p>' +
+          '<p class="profile-meta">' + gradeText(st) + ' · Practicing since ' + new Date(st.joined).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + lastPracticed(sid) + ' · ' + credits(sid) + ' Courage Credits</p>' +
           '<p class="profile-note">' + fn + ' sees only the practices assigned or offered here, with the same name and character.</p>' +
-          '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button></div></div></section>' +
+          '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button>' +
+            (ACCESS ? '' : '<button type="button" class="btn ghost" data-act="open-as" data-sid="' + sid + '">Open ' + fn + '’s practice ' + ICON.arrow + '</button>') + '</div></div></section>' +
       '<section class="stats">' +
         '<div class="stat lead"><strong>' + done.length + '<small>/' + total + '</small></strong><span>Practices completed</span><span class="donut" style="--p:' + pct + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + w.length + '</strong><span>Assigned and waiting' + (startedN ? ' · ' + startedN + ' started' : '') + (opts.length ? ' · ' + opts.length + ' optional' : '') + '</span></div>' +
@@ -923,6 +1089,11 @@
         snap) +
       fold('topics', 'Progress by topic', '<strong>' + topicsTouched + ' of ' + D.topics.length + '</strong> topics practiced so far.', '<ul class="tlist">' + byTopic + '</ul>') +
       fold('assign', 'Assign practice to ' + fn, '<strong>Assign</strong> puts a practice in ' + fn + '’s “Up next.” <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, done.length + queued.length === 0) +
+      fold('settings', 'Grade level and voice', '<strong>' + gradeText(st) + '</strong> · Read-aloud voice: ' + esc(Voice.label(st.voice)) + '.',
+        '<div class="set-grid"><label class="field"><span>Grade level</span><select id="setLevel" data-sid="' + sid + '">' + levelOptions(levelOf(st)) + '</select></label></div>' +
+        '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
+        voiceField('setVoice', st.voice, ' data-sid="' + sid + '"') +
+        '<p class="hint">' + fn + ' can’t change the grade level or the voice.</p>') +
       (ACCESS ? fold('access', 'Student sign-in', fn + ' opens only their own profile with this access code and a 4-digit PIN. No email address needed.',
         '<dl class="access"><div><dt>Access code</dt><dd>' + esc(st.code) + '</dd></div><div><dt>PIN</dt><dd>' + (showPin === sid ? esc(st.pin) : '••••') + '</dd></div></dl>' +
         '<div class="actions"><button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + (showPin === sid) + '">' + (showPin === sid ? 'Hide PIN' : 'Show PIN') + '</button>' +
@@ -972,7 +1143,7 @@
     doneSts.forEach(function (st) { var t = rec(st.id, s.id).tries; if (counts[t[0].c] != null) counts[t[0].c]++; if (t.length > 1) retried++; });
     return '<article class="insight"><header>' + art(s.id, 'art-thumb') +
       '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + n + ' of ' + sts.length + ' done' + (retried ? ' · ' + retried + ' went back to try a different choice' : '') + '</p></div>' +
-      '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a></header>' +
+      (canPreview(s.id) ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>' : '') + '</header>' +
       (n ? '<ul class="cbars">' + s.choices.map(function (c) {
         var k = counts[c.id];
         return '<li><div class="cbar-top"><span>' + esc(c.label) + '</span>' + tone(c.kind) + '</div><div class="cbar"><i class="tone-' + c.kind + '" style="width:' + (k / n * 100) + '%"></i></div><span class="cbar-n">' + plural(k, 'student') + '</span></li>';
@@ -987,7 +1158,7 @@
     var roster = sts.map(function (st) {
       var d = k.ids.filter(function (id) { return isDone(st.id, id); }).length, stN = k.ids.filter(function (id) { return isStarted(st.id, id); }).length;
       return '<li class="rrow">' + avatar(st) +
-        '<a class="rrow-main" href="#/teacher/s/' + st.id + '"><strong>' + esc(st.name) + '</strong><span>' + esc(st.grade) + ' · ' + lastPracticed(st.id) + '</span></a>' +
+        '<a class="rrow-main" href="#/teacher/s/' + st.id + '"><strong>' + esc(st.name) + '</strong><span>' + gradeText(st) + ' · ' + lastPracticed(st.id) + '</span></a>' +
         '<span class="rrow-prog">' + (k.ids.length ? '<span class="meter"><i style="width:' + (d / k.ids.length * 100) + '%"></i></span><span>' + d + ' of ' + k.ids.length + ' assigned done' + (stN ? ' · ' + stN + ' started' : d ? '' : ' · not started') + '</span>' : '<span>' + plural(doneList(st.id).length, 'practice') + ' done</span>') + '</span>' +
         '<span class="rrow-actions"><a class="btn small ghost" href="#/teacher/s/' + st.id + '">View progress</a>' +
         '<button type="button" class="btn small quiet" data-act="roster-remove" data-g="' + g.id + '" data-sid="' + st.id + '" aria-label="Remove ' + esc(st.name) + ' from ' + esc(g.name) + '">Remove</button></span></li>';
@@ -1003,7 +1174,7 @@
     var arow = function (id, opt) {
       var sc = D.scenario(id), dn = 0, sn = 0;
       sts.forEach(function (st) { if (isDone(st.id, id)) dn++; else if (isStarted(st.id, id)) sn++; });
-      return '<li>' + art(id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(sc.title) + '</strong><span>' + esc(D.topic(sc.topic).name) + ' · <a href="#/preview/' + id + '">Preview</a></span></span>' +
+      return '<li>' + art(id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(sc.title) + '</strong><span>' + esc(D.topic(sc.topic).name) + (canPreview(id) ? ' · <a href="#/preview/' + id + '">Preview</a>' : '') + '</span></span>' +
         '<span class="wl-tags"><span class="status ' + (opt ? 'todo' : 'assigned') + '">' + (opt ? 'Optional for everyone' : ICON.check + ' Assigned to everyone') + '</span>' +
           (sts.length ? '<span class="tally"><b>' + dn + '</b> done · <b>' + sn + '</b> started · <b>' + (sts.length - dn - sn) + '</b> not started</span>' : '') + '</span>' +
         '<button type="button" class="btn small quiet" data-act="gremove" data-g="' + g.id + '" data-id="' + id + '"' + (opt ? ' data-opt="1"' : '') + ' aria-label="Remove ' + esc(sc.title) + ' from ' + esc(g.name) + '">Remove</button></li>';
@@ -1027,8 +1198,9 @@
       '<section class="panel"><div class="block-head"><h2>Students</h2><p>Open a student to see their own profile, choices, and reflections.</p></div>' +
         (sts.length ? '<ul class="roster">' + roster + '</ul>' : '<p class="empty">No students yet. Add one below.</p>') +
         '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
-          '<label class="field"><span>Existing profile</span><select name="existing"><option value="">Choose a student…</option>' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' · ' + esc(s.grade) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="field"><span>Existing profile</span><select name="existing"><option value="">Choose a student…</option>' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' · ' + D.level(levelOf(s)).grades + '</option>'; }).join('') + '</select></label>' +
           '<label class="field"><span>Or a new student’s name</span><input name="name" maxlength="40" autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
+          '<label class="field"><span>New student’s grade level</span><select name="level">' + levelOptions(sts.length ? levelOf(sts[0]) : 'middle') + '</select></label>' +
           '<button class="btn primary" type="submit">Add student</button></div></form></section>' +
       '<section class="panel"><div class="block-head"><h2>How the ' + cls + ' is choosing</h2><p>' + (k.ids.length ? 'Bars count each student’s <em>first</em> pick. Open a student to see who chose what.' : 'Assign a scenario and results will show up here.') + '</p></div>' +
         (k.ids.length ? '<div class="insights">' + k.ids.map(function (id) { return insight(D.scenario(id), sts); }).join('') + '</div>' : '<p class="empty">Nothing is assigned to this ' + cls + ' yet.</p>') + '</section>' +
@@ -1046,10 +1218,46 @@
     });
   }
 
+  /* ───────── PRICING ───────── */
+  function viewPricing() {
+    var mail = String(CFG.contactEmail || '').trim(), ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
+    var contact = function (subject, label, cls) { return '<a class="' + cls + '" href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent(subject) + '">' + label + '</a>'; };
+    var tick = function (t) { return '<li>' + ICON.check + '<span>' + t + '</span></li>'; };
+    var note = lockNote; lockNote = false;
+    return '<div class="page">' +
+      '<div class="ptop">' + backBtn('#/') + '</div>' +
+      '<section class="phead"><p class="eyebrow">ChoiceLab</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
+      (note ? '<p class="banner">' + ICON.lock + ' Previews of the full library are for members. The free previews are on the <a href="#/">home page</a>.</p>' : '') +
+      '<div class="plans">' +
+        '<article class="plan"><p class="eyebrow">For families</p><h2>Family Plan</h2>' +
+          '<p class="price"><span class="amt"><strong>$4.99</strong>/month</span><em>or</em><span class="amt"><strong>$49.99</strong>/year</span></p>' +
+          '<ul class="plan-list">' + tick('Access to the Labs') + tick('Age and grade-level selection') + tick('Child profiles') + tick('Parent progress tracking') + '</ul>' +
+          (ok ? contact('ChoiceLab Family Plan', 'Contact us to get started', 'btn primary block') : '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>') + '</article>' +
+        '<article class="plan school"><p class="eyebrow">For schools</p><h2>School Plan <span class="plan-tag">Founding Pilot</span></h2>' +
+          '<ul class="tiers">' +
+            '<li><span>Up to 25 students</span><strong>$249<small>/year</small></strong></li>' +
+            '<li><span>Up to 50 students</span><strong>$499<small>/year</small></strong></li>' +
+            '<li><span>More than 50 students</span><strong>' + (ok ? contact('ChoiceLab School Plan: more than 50 students', 'Contact us', '') : 'Contact us') + '</strong></li>' +
+          '</ul>' +
+          (ok ? contact('ChoiceLab School Plan: Founding Pilot', 'Contact us about the pilot', 'btn ghost block') : '<p class="hint plan-soon">Sign-up opens when ChoiceLab launches.</p>') + '</article>' +
+      '</div>' +
+      '<p class="hint plan-foot">ChoiceLab is still a prototype. Nothing can be bought here yet and no payment is taken.</p>' +
+    '</div>';
+  }
+
+  /* ───────── light and dark view ───────── */
+  function paintTheme() {
+    var light = document.documentElement.getAttribute('data-theme') === 'light', b = document.getElementById('themeBtn');
+    if (b) { b.setAttribute('aria-label', light ? 'Switch to dark view' : 'Switch to light view'); b.setAttribute('title', light ? 'Switch to dark view' : 'Switch to light view'); }
+    var lab = document.getElementById('themeLabel'); if (lab) lab.textContent = light ? 'Dark view' : 'Light view';
+    var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', light ? '#f1f3fb' : '#090d1e');
+    var cs = document.querySelector('meta[name="color-scheme"]'); if (cs) cs.setAttribute('content', light ? 'light' : 'dark');
+  }
+
   /* ───────── events ───────── */
-  function keepPlace(el, selector) {
+  function keepPlace(el, selector, key) {
     var before = el.getBoundingClientRect().top;
-    folds.assign = true;
+    folds[key || 'assign'] = true;
     render(true);
     var again = document.querySelector(selector);
     if (again) { window.scrollBy(0, again.getBoundingClientRect().top - before); again.focus({ preventScroll: true }); }
@@ -1067,7 +1275,6 @@
     var d = e.target;
     if (d && d.hasAttribute && d.hasAttribute('data-fold')) folds[d.getAttribute('data-fold')] = d.open;
   }, true);
-  function choiceLines(s) { return s.choices.map(function (c, i) { return 'Choice ' + 'ABC'[i] + '. ' + c.label + '.'; }); }
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act]');
     if (!el) return;
@@ -1077,21 +1284,23 @@
         if (trail.length > 1) { e.preventDefault(); history.back(); }
         break;
       case 'speak':
-        s = play && D.scenario(play.id);
-        if (!s) return;
-        var key = el.getAttribute('data-speak');
-        c = play.sel && choiceOf(s, play.sel); K = c && D.kind[c.kind];
-        if (key === 'scenario') Voice.toggle(key, (s.note ? [s.note] : []).concat([s.title + '.', s.text]));
-        else if (key === 'choices') Voice.toggle(key, [s.ask].concat(choiceLines(s)));
-        else if (!c) return;
-        else if (key === 'outcome') Voice.toggle(key, ['You chose: ' + c.label + '.', K.heading, c.impact]);
-        else if (key === 'reflect') Voice.toggle(key, [K.nextLabel + '.', c.next, reflectQ(c), play.mode === 'practice' ? 'Write at least ten words.' : '']);
-        else if (key === 'complete') {
-          var w = wrapUp(s);
-          Voice.toggle(key, ['Scenario complete.', w.title.join(' '), 'You chose: ' + c.label + '.', w.sum, c.close, w.amount + '. ' + w.why]
-            .concat(w.total != null ? ['Your total: ' + w.total + '.'] : []).concat(w.note ? ['Your reflection.', w.note] : [])
-            .concat(w.value ? ['What mattered most to you: ' + w.value + '.'] : []).concat([w.foot]));
-        }
+        var key = el.getAttribute('data-speak'), items = [];
+        Array.prototype.forEach.call(document.querySelectorAll('[data-read="' + key + '"]'), function (x) {
+          if (x.getAttribute('data-say')) items.push(x.getAttribute('data-say'));
+          items.push(x);
+        });
+        Voice.toggle(key, items);
+        break;
+      case 'theme':
+        var lt = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', lt);
+        try { localStorage.setItem('choiceLab.theme', lt); } catch (err) { /* stays for this visit only */ }
+        paintTheme();
+        break;
+      case 'lib-level': previewLevel = el.getAttribute('data-level'); render(true); break;
+      case 'open-as':
+        if (!student(el.getAttribute('data-sid'))) return;
+        state.active = el.getAttribute('data-sid'); save(); sessionDone = []; go('#/student');
         break;
       case 'step':
         /* forward only when the current step is complete; going back is always allowed */
@@ -1105,15 +1314,10 @@
         play.step = 2; play.sel = null; render(); focusTitle();
         break;
       case 'value':
-        st = activeStudent(); s = play && D.scenario(play.id);
-        if (!st || !s) return;
-        var r = rec(st.id, s.id); if (!r) return;
+        if (!play) return;
         var v = el.getAttribute('data-value');
-        r.value = r.value === v ? null : v; save();
-        Array.prototype.forEach.call(document.querySelectorAll('.pill'), function (p) {
-          var on = p.getAttribute('data-value') === r.value;
-          p.classList.toggle('is-on', on); p.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
+        play.value = play.value === v ? null : v;
+        paintReflect();
         break;
       case 'pick-student':
         state.active = el.getAttribute('data-id'); save(); sessionDone = []; render();
@@ -1148,10 +1352,9 @@
         render(true);
         break;
       case 'voice-test':
-        var vp = document.getElementById('voicePick');
-        if (vp && vp.value) { state.voice = vp.value; save(); }
+        var vp = document.getElementById(el.getAttribute('data-for'));
         Voice.key = null;
-        Voice.toggle('test', ['Hi! This is the voice that will read your scenarios aloud.', 'You can pick a different one any time.']);
+        Voice.toggle('test', ['Hi! This is the voice that will read each practice aloud.', 'Listen for how natural it sounds.'], { voice: vp ? vp.value : '' });
         break;
       case 'lib-group': libGroup = el.getAttribute('data-group'); render(true); break;
       case 'assign-group':
@@ -1228,6 +1431,18 @@
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if (t.id === 'previewLevel') { previewLevel = t.value; render(true); return; }
+    if (t.id === 'setLevel') {
+      var ls = student(t.getAttribute('data-sid'));
+      if (ls) { ls.level = t.value; save(); keepPlace(t, '#setLevel', 'settings'); }
+      return;
+    }
+    if (t.classList && t.classList.contains('voice-pick')) {
+      var vs = t.getAttribute('data-sid') && student(t.getAttribute('data-sid'));
+      if (vs) { vs.voice = t.value; save(); }
+      var tip = t.closest('.voice-field').querySelector('.voice-tip'); if (tip) tip.textContent = Voice.tip(t.value);
+      return;
+    }
     if (t.id === 'assignWho') {
       assignWho[t.getAttribute('data-g')] = t.value;
       keepPlace(t, '#assignWho');
@@ -1243,18 +1458,15 @@
     }
     var f = t.form;
     if (f && f.id === 'profileForm' && draft) {
-      if (t.name === 'voice') { state.voice = t.value; save(); var vt = document.getElementById('voiceTip'); if (vt) vt.textContent = Voice.tip(); return; }
       readMaker(f);
-      if (t.name !== 'name' && t.name !== 'grade') paintMaker();
+      if (t.name !== 'name') paintMaker();
     }
   });
   /* the reflection: count words as the student types, and unlock Finish at ten */
   document.addEventListener('input', function (e) {
     if (e.target.id !== 'reflectText' || !play) return;
     play.note = e.target.value;
-    var n = words(play.note), wc = document.getElementById('wordCount'), b = document.getElementById('finishBtn');
-    if (wc) { wc.innerHTML = countText(n); wc.classList.toggle('is-ready', n >= MIN_WORDS); }
-    if (b && play.mode === 'practice') b.disabled = n < MIN_WORDS;
+    paintReflect();
   });
   document.addEventListener('submit', function (e) {
     var f = e.target;
@@ -1277,14 +1489,13 @@
       var st = activeStudent(); if (!st || !draft) return;
       readMaker(f);
       var name = draft.name.trim(); if (!name) { f.elements.name.focus(); return; }
-      st.name = name; st.grade = draft.grade; st.look = draft.look;
-      if (f.elements.voice && f.elements.voice.value) state.voice = f.elements.voice.value;
+      st.name = name; st.look = draft.look;
       draft = null;
       save(); go('#/student'); return;
     }
     if (f.id === 'addStudentForm') {
       var nm = f.elements.name.value.trim(); if (!nm) { f.elements.name.focus(); return; }
-      var id = newStudent(nm, f.elements.grade.value);
+      var id = newStudent(nm, f.elements.level.value, f.elements.voice.value);
       state.family.push(id);
       save(); go('#/parent/' + id); return;
     }
@@ -1304,7 +1515,7 @@
     if (f.id === 'rosterForm') {
       var rg = group(f.getAttribute('data-g')); if (!rg) return;
       var pick = f.elements.existing.value, typed = f.elements.name.value.trim(), add = pick;
-      if (!add && typed) { var mates = groupStudents(rg); add = newStudent(typed, mates.length ? mates[0].grade : 'Grade 6'); }
+      if (!add && typed) add = newStudent(typed, f.elements.level.value);
       if (!add) { f.elements.name.focus(); return; }
       if (rg.students.indexOf(add) < 0) {
         rg.students.push(add);
@@ -1317,5 +1528,6 @@
   window.addEventListener('hashchange', function () { render(); });
   window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); });
 
+  paintTheme();
   render();
 })();
