@@ -44,13 +44,13 @@ server/auth.js      Passwords, PINs, sessions, limits on wrong tries
 server/admin.js     Account tools for a terminal (see below)
 server/billing.js   Payments with Stripe (see "Payments (Stripe)" below)
 server/email.js     Email through Resend (see "Email (Resend)" below)
-img/                The ChoiceLabs logo: the header mark, browser icons, the
-                    picture shown when a link to the site is shared, and
-                    transparent versions for other uses:
+img/                The ChoiceLabs logo: the header logo (logo-header-dark.png
+                    in the dark view, logo-header-light.png in the light view),
+                    browser icons, the picture shown when a link to the site is
+                    shared, and transparent versions for other uses:
                       choicelabs-logo-transparent.png          on dark backgrounds
                       choicelabs-logo-transparent-light-bg.png on light backgrounds
                       choicelabs-mark-transparent(-light-bg).png  the mark alone
-                    (the lettering in the logo image still reads "ChoiceLab")
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 

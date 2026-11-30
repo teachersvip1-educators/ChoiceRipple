@@ -1169,3 +1169,13 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 /* the ChoiceLabs logo mark in the header (img/mark-96.png, on the logo's own navy) */
 .brand-mark { background: #02062b; overflow: hidden; box-shadow: 0 0 0 1px rgba(145, 111, 255, .35), 0 6px 22px -6px rgba(120, 95, 255, .55); }
 .brand-mark img { width: 100%; height: 100%; display: block; }
+
+/* the ChoiceLabs logo in the header: white lettering in the dark view, navy in the light view.
+   The text version stays for screen readers and in case the pictures don't load. */
+.brand-logo { display: block; height: 48px; width: auto; max-width: 62vw; }
+.brand-logo.for-light { display: none; }
+[data-theme="light"] .brand-logo.for-dark { display: none; }
+[data-theme="light"] .brand-logo.for-light { display: block; }
+.brand .brand-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.brand:hover .brand-logo { filter: brightness(1.08); }
+@media (max-width: 560px) { .brand-logo { height: 40px; } }
