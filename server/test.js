@@ -77,6 +77,8 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.json.db === true && r.json.who === null, 'signed out: /api/me says there is a database and no one is signed in');
     r = await anon('GET', '/');
     ok(/content\.js/.test(r.text) && !/levels-1\.js/.test(r.text), 'index.html loads the scenarios from the database');
+    ok(/href="css\/styles\.css\?v=[0-9a-f]{10}"/.test(r.text) && /src="js\/app\.js\?v=[0-9a-f]{10}"/.test(r.text) && /src="img\/logo-header-dark\.png\?v=/.test(r.text) && /src="content\.js"/.test(r.text),
+      'stylesheets, scripts and images carry a version, so a deploy never mixes old and new files');
     r = await anon('GET', '/content.js');
     let n = 0, lv = 0;
     require('vm').runInNewContext(r.text, { CRData: { load: (list, w) => { n = list.length; lv = Object.keys(w).filter(id => w[id].upper && w[id].early).length; } } });

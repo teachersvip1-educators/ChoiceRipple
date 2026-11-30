@@ -401,6 +401,22 @@ app.post('/api/students/:sid/pin', needDb, adultOnly, h(async (req, res) => {
 app.use('/api', (req, res) => fail(res, 404, 'Not found.'));
 
 /* ───────── the app ───────── */
+/* every stylesheet, script and icon the page loads gets ?v=<fingerprint of the file>, so after a
+   deploy browsers fetch the new copy instead of reusing an old one they kept */
+const fingerprints = {};
+function fingerprint(rel) {
+  if (!(rel in fingerprints)) {
+    try { fingerprints[rel] = require('crypto').createHash('sha1').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex').slice(0, 10); }
+    catch (e) { fingerprints[rel] = ''; }
+  }
+  return fingerprints[rel];
+}
+function versioned(html) {
+  return html.replace(/(href|src)="((?:css|js|audio|img)\/[^"?#]+)"/g, (m, attr, rel) => {
+    const v = fingerprint(rel);
+    return v ? attr + '="' + rel + '?v=' + v + '"' : m;
+  });
+}
 function indexHtml(req) {
   let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   /* link previews need the picture's full address */
@@ -410,7 +426,7 @@ function indexHtml(req) {
     html = html.replace(/\s*<script src="js\/data-faith\.js"><\/script>/, '').replace(/\s*<script src="js\/levels-\d+\.js"><\/script>/g, '')
       .replace('<script src="audio/voices.js"></script>', '<script src="content.js"></script>\n  <script src="audio/voices.js"></script>');
   }
-  return html;
+  return versioned(html);
 }
 app.get(['/', '/index.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
