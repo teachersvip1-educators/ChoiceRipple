@@ -8,14 +8,16 @@ window.CRConfig = {
      To look at it without changing this file, add ?access=on to the address, before the #. */
   studentAccess: false,
 
-  /* Members-only previews: for when the website is officially up.
-     false  Anyone can preview every scenario in the full library (how the app works today).
+  /* Members-only previews (on): anyone can browse the full library, but opening a scenario needs a plan.
+     false  Anyone can preview every scenario in the full library.
      true   Only the free previews on the home page open (one everyday, one faith-based).
-            Everything else in the library shows "Members only" and leads to the Pricing page.
+            Everything else in the library shows "Unlock" and leads to the Pricing page.
+            Students are not affected: they open whatever is assigned to them.
      To look at it without changing this file, add ?members=on to the address, before the #.
-     On the real site, accounts on the "member" plan open everything (npm run admin -- set-plan).
-     paidMember: true opens everything for everyone. */
-  membersOnlyPreviews: false,
+     On the real site, an account with a plan (or in its free trial) opens everything, and so does one
+     given the "member" plan by hand (npm run admin -- set-plan) or listed in the MEMBER_EMAILS variable
+     on Railway. paidMember: true opens everything for everyone (for a copy on your own computer). */
+  membersOnlyPreviews: true,
   paidMember: false,
 
   /* A plan is needed to use the Parent and Teacher views: for when payments are live.
@@ -29,6 +31,17 @@ window.CRConfig = {
      On Railway, the variable REQUIRE_PLAN=on or off overrides this, without a new deploy.
      Accounts given the "member" plan by hand (npm run admin -- set-plan) always have access. */
   requirePlan: false,
+
+  /* The quick sports action on step 3 of a practice ("What could happen"): one shot, kick or throw
+     reveals the outcome. Every try scores, whatever the choice was.
+     true   The game is shown once per practice. Students can skip it.
+     false  The outcome is shown straight away, as before. */
+  sportsGame: true,
+
+  /* Which Bible the scripture links on faith-based scenarios open (at bible.com).
+     ''     Automatic: NIrV (a children's version) for K–5, NIV for the older levels.
+     Or one of: 'NIV', 'NIRV', 'KJV', 'NKJV', 'ESV', 'NLT'. */
+  bibleVersion: '',
 
   /* The address the "Contact us" buttons on the Pricing page write to, for example
      'hello@yourdomain.com'. While it is empty, the Pricing page says sign-up opens at launch. */

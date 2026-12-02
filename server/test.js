@@ -81,8 +81,16 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
       'stylesheets, scripts and images carry a version, so a deploy never mixes old and new files');
     r = await anon('GET', '/content.js');
     let n = 0, lv = 0;
-    require('vm').runInNewContext(r.text, { CRData: { load: (list, w) => { n = list.length; lv = Object.keys(w).filter(id => w[id].upper && w[id].early).length; } } });
+    const faith = { high: 0, adult: 0, verse: 0 };
+    require('vm').runInNewContext(r.text, { CRData: { load: (list, w) => {
+      n = list.length; lv = Object.keys(w).filter(id => w[id].upper && w[id].early).length;
+      list.forEach(sc => {
+        const ok3 = k => w[sc.id] && w[sc.id][k] && sc.choices.every(c => { const x = (w[sc.id][k].choices || {})[c.id]; return x && x.label && x.impact && x.next && x.close; });
+        if (ok3('high')) faith.high++; if (ok3('adult')) faith.adult++; if (sc.verse && sc.verse.ref && /^[1-3]?[A-Z]{2,3}\.\d+\.\d+(-\d+)?$/.test(sc.verse.usfm)) faith.verse++;
+      });
+    } } });
     ok(n === 48 && lv === 48, 'content.js has all 48 scenarios, each with K-2 and Grades 3-5 wording (' + n + ', ' + lv + ')');
+    ok(faith.high === 16 && faith.adult === 16 && faith.verse === 16, 'the 16 faith-based scenarios also have High school and Adult wording, and a scripture (' + JSON.stringify(faith) + ')');
     ok((await getDb().q('select count(*)::int as n from scenarios where active'))[0].n === 48, 'the scenarios table has 48 rows');
     r = await anon('GET', '/server/index.js');
     ok(r.status === 404, 'server code is not served');
@@ -272,6 +280,14 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await fresh('PUT', '/api/state', { version: fVersion, doc: fdoc, progress: {} });
     ok(r.status === 200, 'switch on: an account given the member plan by hand has access');
     process.env.REQUIRE_PLAN = 'off';
+
+    /* ───── MEMBER_EMAILS: the owner's account has everything without paying ───── */
+    r = await other('GET', '/api/me');
+    ok(r.json.who.paid === false, 'an account without a plan is not a member');
+    process.env.MEMBER_EMAILS = 'someone@example.test, TESS@example.test';
+    r = await other('GET', '/api/me');
+    ok(r.json.who.paid === true && r.json.who.billing.byHand === true, 'an email listed in MEMBER_EMAILS has full access');
+    delete process.env.MEMBER_EMAILS;
 
     /* ───── School Plan enquiries ───── */
     const enq = client();

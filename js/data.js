@@ -791,19 +791,23 @@
   var VALUES = ['Staying safe', 'Being fair', 'Kindness', 'Courage', 'Honesty', 'Staying calm', 'Fitting in'];
 
   /* Grade levels. The scenarios in this file and in data-faith.js are written for middle school;
-     the js/levels-*.js files hold the wording for the two younger levels. The app picks a level
+     the js/levels-*.js files hold the wording for the other levels. The app picks a level
      (setLevel) and from then on `scenarios` and `scenario(id)` hand back that level's wording.
-     The pictures, the people, the three choices and which choice helps are the same at every level. */
+     The pictures, the three choices and which choice helps are the same at every level.
+     High school and Adult are written for the Faith and Spiritual Growth scenarios only
+     (levels-5.js and levels-6.js); an everyday scenario at those levels uses the middle school wording. */
   var LEVELS = [
     { id: 'early', name: 'Early elementary', grades: 'K–2' },
     { id: 'upper', name: 'Upper elementary', grades: 'Grades 3–5' },
-    { id: 'middle', name: 'Middle school', grades: 'Grades 6–8' }
+    { id: 'middle', name: 'Middle school', grades: 'Grades 6–8' },
+    { id: 'high', name: 'High school', grades: 'Grades 9–12', faithOnly: true },
+    { id: 'adult', name: 'Adult', grades: 'Ages 18+', faithOnly: true }
   ];
   var WORDING = {}, levelNow = 'middle', cache = {};
   function leveled(s, lv) {
     var w = WORDING[s.id] && WORDING[s.id][lv];
     if (!w) return s;
-    var o = Object.assign({}, s, { text: w.text || s.text, ask: w.ask || s.ask, talk: w.talk || s.talk });
+    var o = Object.assign({}, s, { text: w.text || s.text, ask: w.ask || s.ask, talk: w.talk || s.talk, title: w.title || s.title, place: w.place || s.place });
     o.choices = s.choices.map(function (c) { return Object.assign({}, c, (w.choices || {})[c.id] || {}); });
     return o;
   }
@@ -815,7 +819,10 @@
   global.CRData = {
     groups: GROUPS, topics: TOPICS, kind: KIND, values: VALUES, levels: LEVELS,
     add: function (list) { list.forEach(function (x) { SCENARIOS.push(x); }); cache = {}; },
-    addLevels: function (o) { Object.keys(o).forEach(function (id) { WORDING[id] = o[id]; }); cache = {}; },
+    /* each levels file adds its levels to what the earlier files gave */
+    addLevels: function (o) { Object.keys(o).forEach(function (id) { WORDING[id] = Object.assign(WORDING[id] || {}, o[id]); }); cache = {}; },
+    /* does this scenario have its own wording at this level? (High school and Adult: the faith-based ones) */
+    hasLevel: function (id, lv) { return lv === 'middle' || !!(WORDING[id] && WORDING[id][lv]); },
     /* on the server, every scenario and its wording come from the database (/content.js) */
     load: function (list, wording) { SCENARIOS.length = 0; list.forEach(function (x) { SCENARIOS.push(x); }); WORDING = wording || {}; cache = {}; },
     setLevel: function (lv) { levelNow = LEVELS.some(function (l) { return l.id === lv; }) ? lv : 'middle'; },

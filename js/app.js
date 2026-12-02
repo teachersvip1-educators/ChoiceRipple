@@ -87,14 +87,14 @@
       ],
       progress: {
         s1: {
-          heated: { tries: [{ c: 'snap', at: daysAgo(12) }, { c: 'walk', at: daysAgo(12), note: 'I picked walking away because yelling back just makes it bigger. Next time I will take a breath first.' }], value: 'Staying calm' },
-          picture: { tries: [{ c: 'support', at: daysAgo(8) }], value: 'Kindness' },
+          heated: { tries: [{ c: 'snap', at: daysAgo(12) }, { c: 'walk', at: daysAgo(12), note: 'I picked walking away because yelling back just makes it bigger. Next time I will take a breath first.', secs: 412 }], value: 'Staying calm', took: 412 },
+          picture: { tries: [{ c: 'support', at: daysAgo(8), secs: 236 }], value: 'Kindness', took: 236 },
           badgrade: { tries: [{ c: 'dismiss', at: daysAgo(5) }, { c: 'offer', at: daysAgo(5) }], value: 'Kindness' },
-          joke: { tries: [{ c: 'silent', at: daysAgo(2), note: 'I stayed quiet because I did not want them to pick on me too. Next time I could ask Ben to sit with me.' }], value: 'Fitting in' },
+          joke: { tries: [{ c: 'silent', at: daysAgo(2), note: 'I stayed quiet because I did not want them to pick on me too. Next time I could ask Ben to sit with me.', secs: 305 }], value: 'Fitting in', took: 305 },
           /* started (a choice was made) but the reflection is not finished yet */
           talkedover: { tries: [{ c: 'giveup', at: daysAgo(0, 9) }], open: true }
         },
-        s2: { directions: { tries: [{ c: 'raise', at: daysAgo(3) }], value: 'Courage' } }
+        s2: { directions: { tries: [{ c: 'raise', at: daysAgo(3), secs: 188 }], value: 'Courage', took: 188 } }
       },
       assigned: {
         s1: [{ id: 'heated', by: 'parent' }, { id: 'badgrade', by: 'parent' }, { id: 'talkedover', by: 'parent' }, { id: 'phonegrab', by: 'parent' }, { id: 'apology', by: 'parent' }, { id: 'stagefright', by: 'parent', opt: true }],
@@ -105,7 +105,7 @@
   /* older profiles stored a grade ("Grade 5"); newer ones store one of the three grade levels */
   function levelFromGrade(g) {
     var m = /(\d+)/.exec(g || ''), k = /^\s*(k\b|kinder)/i.test(g || '');
-    return k || (m && Number(m[1]) <= 2) ? 'early' : m && Number(m[1]) <= 5 ? 'upper' : 'middle';
+    return k || (m && Number(m[1]) <= 2) ? 'early' : m && Number(m[1]) <= 5 ? 'upper' : m && Number(m[1]) >= 9 ? 'high' : 'middle';
   }
   /* bring data saved by the earlier parent-and-student-only version up to date */
   function migrate(s) {
@@ -320,11 +320,12 @@
   };
   var billNote = '', billBusy = false;
   function longDate(d) { return new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }); }
-  function payOpen(plan) { return HAS_DB && (MODE === 'guest' || MODE === 'adult') && PAY.indexOf(plan) >= 0; }
+  function visitor() { return MODE === 'guest' || MODE === 'demo'; }
+  function payOpen(plan) { return HAS_DB && (visitor() || MODE === 'adult') && PAY.indexOf(plan) >= 0; }
   function billingOf() { return MODE === 'adult' && WHO ? WHO.billing || {} : {}; }
   function trialFor(plan) {
     if (!PLAN_INFO[plan] || !PLAN_INFO[plan].family) return 0;
-    return MODE === 'adult' ? billingOf().trialDays || 0 : MODE === 'guest' ? TRIAL : 0;
+    return MODE === 'adult' ? billingOf().trialDays || 0 : visitor() ? TRIAL : 0;
   }
   /* what will be charged, and when, shown before anyone signs up or pays */
   function payTerms(plan) {
@@ -453,19 +454,52 @@
   function avatar(st, cls) { return '<span class="avatar ' + (cls || '') + '">' + A.avatar(st.look, '') + '</span>'; }
   function tone(kind) { return '<span class="tone tone-' + kind + '">' + D.kind[kind].tag + '</span>'; }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
+  /* how long a practice took, for the adult's review pages */
+  function fmtDur(secs) {
+    secs = Math.round(secs || 0);
+    if (secs < 60) return Math.max(1, secs) + ' sec';
+    var m = Math.floor(secs / 60), x = secs % 60;
+    if (m < 60) return m + ' min' + (x ? ' ' + x + ' sec' : '');
+    return Math.floor(m / 60) + ' hr ' + (m % 60) + ' min';
+  }
+  /* Time on a practice adds up while its pages are open, from the situation to the finished reflection.
+     A pause of more than 5 minutes counts as 5, and time with the page hidden is not counted.
+     On a record: `t` = seconds so far in an unfinished practice, `took` = seconds the first time it was finished,
+     and each finishing try keeps its own `secs`. */
+  var GAP_MAX = 5 * 60000;
+  function clockAdd() {
+    if (!play || play.mode !== 'practice' || !play.at) return;
+    var now = Date.now(), d = Math.min(now - play.at, GAP_MAX), st = activeStudent();
+    play.at = now;
+    if (d > 0) play.ms = (play.ms || 0) + d;
+    var r = st && rec(st.id, play.id);
+    if (r && r.open && play.ms >= 1000) { var whole = Math.floor(play.ms / 1000); r.t = (r.t || 0) + whole; play.ms -= whole * 1000; }
+  }
+  /* the scripture that goes with a faith-based scenario, linked to that passage in an online Bible */
+  var BIBLE = { NIV: 111, NIRV: 110, KJV: 1, NKJV: 114, ESV: 59, NLT: 116 };
+  function verseLink(sc, cls) {
+    if (!sc || !sc.verse || !sc.verse.usfm) return '';
+    var lv = D.level().id, v = String(CFG.bibleVersion || '').toUpperCase();
+    if (!BIBLE[v]) v = lv === 'early' || lv === 'upper' ? 'NIRV' : 'NIV';
+    return '<a class="verse' + (cls ? ' ' + cls : '') + '" href="https://www.bible.com/bible/' + BIBLE[v] + '/' + esc(sc.verse.usfm) + '.' + v + '" target="_blank" rel="noopener" title="Opens the Bible in a new tab">' +
+      ICON.book + '<span>' + esc(sc.verse.ref) + '</span><small>Read it</small></a>';
+  }
   /* decorative concentric rings: the ripple motif */
   /* Courage Credits: the same amount for every finished practice, whatever the choice was */
   var CREDIT = 20;
   function credits(sid) { return doneList(sid).length * CREDIT; }
+  /* the first line of the paragraph on the complete page. It has to be honest about the choice:
+     a choice that helps is praised; one that partly helps or makes things harder is named as that,
+     and the paragraph then gives the better step (the choice's own `next`) before its closing line. */
   var WRAP = {
     strong: 'You thought it through and picked a step that helps.',
-    mixed: 'You thought it through and found a way to make that choice stronger.',
-    risky: 'You looked honestly at a tough choice and found a better option.'
+    mixed: 'That choice helps in part, but it leaves some of the problem in place.',
+    risky: 'In real life, that choice would likely make things harder.'
   };
   var WRAP_EARLY = {
     strong: 'You thought about it. You picked a step that helps.',
-    mixed: 'You thought about it. You found a way to make it better.',
-    risky: 'You looked at a hard choice. You found a better one.'
+    mixed: 'That choice helps a little. It can be even better.',
+    risky: 'That choice can make things harder.'
   };
   function wrapLine(kind) { return (D.level().id === 'early' ? WRAP_EARLY : WRAP)[kind]; }
   function rings(cls, n) {
@@ -488,6 +522,8 @@
     burst: '<svg class="burst" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 21h9M9.5 9.5l5.5 6M20 4.5l1.5 8" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"/></svg>',
     lock: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.5" fill="currentColor"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
     plus: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>',
+    book: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 6.500C10 5 7 4.500 4 5v13c3-.5 6 0 8 1.500c2-1.500 5-2 8-1.500V5c-3-.5-6 0-8 1.500zM12 6.500V19.500" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
+    clock: '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="12" cy="12" r="8.500" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.500V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     ripple: '<svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16" cy="16" r="3" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="8" opacity=".7"/><circle cx="16" cy="16" r="13" opacity=".35"/></g></svg>'
   };
 
@@ -799,6 +835,8 @@
   function render(keepScroll) {
     Voice.stop();
     if (!state) return; /* still starting */
+    clockAdd();
+    if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
     if (r.name === 'demo') { if (HAS_DB && !live()) enterDemo(); else location.replace('#/'); return; }
     if ((r.name === 'login' || r.name === 'signup' || r.name === 'forgot' || r.name === 'reset') && !HAS_DB) { location.replace('#/'); return; }
@@ -853,9 +891,15 @@
     else if (r.name === 'reset') { nav = lastRole; html = viewReset(); }
     else html = viewHome();
     if (html == null) return; // a view redirected
-    if (r.name !== 'practice' && r.name !== 'preview') { play = null; if (r.name !== 'done') lastPage = here; }
+    if (r.name !== 'practice' && r.name !== 'preview') {
+      /* leaving a practice part-way: keep the time it has taken so far */
+      if (play && play.mode === 'practice' && live() && activeStudent() && isStarted(activeStudent().id, play.id)) save();
+      play = null; if (r.name !== 'done') lastPage = here;
+    }
+    if (play && play.mode === 'practice' && !play.at) play.at = Date.now();
     app.classList.toggle('no-anim', !!keepScroll);
     app.innerHTML = html;
+    mountGame();
     Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (a) {
       var on = a.getAttribute('data-nav') === nav;
       a.classList.toggle('is-active', on);
@@ -906,7 +950,7 @@
       '<section class="steps3 five" aria-label="How a practice works">' +
         '<div class="step3"><span class="num">1</span><div><h3>Situation</h3><p>A short real-life moment with a picture. Listen reads it aloud.</p></div></div>' +
         '<div class="step3"><span class="num">2</span><div><h3>Your choice</h3><p>Three honest options, each with a picture of what it looks like.</p></div></div>' +
-        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>The likely outcome of that exact choice, as cause and effect.</p></div></div>' +
+        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>One quick shot, kick or throw, then the likely outcome of that exact choice.</p></div></div>' +
         '<div class="step3"><span class="num">4</span><div><h3>Reflect</h3><p>Write why you chose it and what you’d do next time, in 10 words or more.</p></div></div>' +
         '<div class="step3"><span class="num">5</span><div><h3>Complete</h3><p>A message for that choice, Courage Credits, and the next practice.</p></div></div>' +
       '</section>' +
@@ -930,21 +974,40 @@
       return '<button type="button" class="fchip' + (cur === l.id ? ' is-on' : '') + '" data-act="' + act + '" data-level="' + l.id + '" aria-pressed="' + (cur === l.id) + '">' + l.name + ' · ' + l.grades + '</button>';
     }).join('') + '</div>';
   }
+  /* High school and Adult wording exists for the faith-based collection only */
+  function levelNote(lv) {
+    return D.level(lv).faithOnly ? '<p class="hint lvl-note">' + D.level(lv).name + ' wording is written for the faith-based collection. Everyday scenarios use the Grades 6–8 wording at this level.</p>' : '';
+  }
+  /* the grade level, chosen in plain view where practice is assigned: for one student, or for everyone in a class */
+  function levelPick(sts, forWho) {
+    if (!sts.length) return '';
+    var same = sts.every(function (x) { return levelOf(x) === levelOf(sts[0]); }) ? levelOf(sts[0]) : '';
+    var ids = sts.map(function (x) { return x.id; }).join(',');
+    return '<div class="lvl-assign"><p class="pick-type">Grade level for ' + forWho + '</p>' +
+      '<div class="filter ltabs" role="group" aria-label="Choose a grade level">' + D.levels.map(function (l) {
+        return '<button type="button" class="fchip' + (same === l.id ? ' is-on' : '') + '" data-act="assign-level" data-sids="' + ids + '" data-level="' + l.id + '" aria-pressed="' + (same === l.id) + '">' + l.name + ' · ' + l.grades + '</button>';
+      }).join('') + '</div>' +
+      '<p class="hint">' + (same ? '' : 'These students are at different levels right now. Each keeps their own unless you pick one for all of them. ') +
+        'The grade level sets the reading level, wording and reflection questions of every practice ' + (sts.length > 1 ? 'they open' : 'this student opens') + '.</p>' +
+      (same ? levelNote(same) : '') + '</div>';
+  }
   function viewLibrary() {
     var topics = D.topics.filter(function (t) { return libGroup === 'all' || t.group === libGroup; });
     return '<div class="page">' +
       '<div class="ptop">' + backBtn(lastRole === 'parent' ? '#/parent' : lastRole === 'teacher' ? '#/teacher' : '#/') + '</div>' +
       '<section class="phead"><p class="eyebrow">For parents and teachers</p><h1>Scenario library</h1>' +
-        '<p class="lede">' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics, each written at three grade levels. ' +
-          (LOCKED ? 'Members can preview every scenario. <a href="#/pricing">See pricing</a>.' : 'Preview any of them here.') + ' To assign one, open a student’s profile or a class and use “Assign practice.”</p></section>' +
+        '<p class="lede">' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics, each written at three grade levels. The faith-based collection also has High school and Adult wording. ' +
+          (LOCKED ? 'Browse them all here. Opening one needs a plan' + (trialFor('family-monthly') ? ', and you can start with a ' + trialFor('family-monthly') + '-day free trial' : '') + '. <a href="#/pricing">See plans</a>.' : 'Preview any of them here.') +
+          ' To assign one, open a student’s profile or a class and use “Assign practice.”</p></section>' +
       groupTabs('lib-group', libGroup, true) +
-      '<p class="pick-type lvl-label">Grade level to preview</p>' + levelTabs('lib-level', previewLevel) +
+      '<p class="pick-type lvl-label">Grade level to preview</p>' + levelTabs('lib-level', previewLevel) + levelNote(previewLevel) +
       topics.map(function (t) {
         return '<section class="block lib-topic"><div class="block-head"><h2>' + esc(t.name) + '</h2><p>' + esc(D.group(t.group).name) + '</p></div><div class="rows">' +
           D.scenarios.filter(function (s) { return s.topic === t.id; }).map(function (s) {
-            return '<article class="row">' + art(s.id, 'art-thumb') + '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + ICON.pin + esc(s.place) + '</p></div>' +
-              (canPreview(s.id) ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>'
-                : '<a class="btn small quiet lockbtn" href="#/pricing">' + ICON.lock + ' Members only</a>') + '</article>';
+            var open = canPreview(s.id);
+            return '<article class="row' + (open ? '' : ' is-locked') + '"' + (open ? '' : ' data-act="locked"') + '>' + art(s.id, 'art-thumb') + '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + ICON.pin + esc(s.place) + '</p>' + verseLink(s) + '</div>' +
+              (open ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>'
+                : '<a class="btn small primary lockbtn" data-act="locked" href="#/pricing">' + ICON.lock + ' Unlock</a>') + '</article>';
           }).join('') + '</div></section>';
       }).join('') +
     '</div>';
@@ -1124,10 +1187,11 @@
     if (mode === 'practice') { var lock = openOne(st.id); if (lock && lock !== id) { go('#/student'); return null; } }
     if (mode === 'preview' && !canPreview(id)) { lockNote = true; go('#/pricing'); return null; }
     if (!play || play.id !== id || play.mode !== mode) {
-      play = { id: id, mode: mode, step: 1, sel: null, note: '', value: null, first: mode === 'practice' && !isDone(st.id, id) };
+      play = { id: id, mode: mode, step: 1, sel: null, note: '', value: null, first: mode === 'practice' && !isDone(st.id, id), shot: null };
       if (mode === 'practice' && isStarted(st.id, id)) {
         var lt = rec(st.id, id).tries, lc = lt[lt.length - 1].c;
-        if (choiceOf(s, lc)) { play.sel = lc; play.step = 3; }
+        /* coming back to a started practice: they have seen this outcome, so the game is not replayed */
+        if (choiceOf(s, lc)) { play.sel = lc; play.step = 3; play.shot = { skipped: true }; }
       }
     }
     if (play.step > 2 && !play.sel) play.step = 2;
@@ -1142,7 +1206,7 @@
   }
   function scnHead(s) {
     return '<header class="scn-head">' + art(s.id, 'art-play') +
-      '<div class="scn-meta">' + chip(s.topic) + '<h1 class="scn-title step-title" tabindex="-1"' + rd('scenario') + '>' + esc(s.title) + '</h1><p class="place">' + ICON.pin + esc(s.place) + '</p></div></header>';
+      '<div class="scn-meta">' + chip(s.topic) + '<h1 class="scn-title step-title" tabindex="-1"' + rd('scenario') + '>' + esc(s.title) + '</h1><p class="place">' + ICON.pin + esc(s.place) + '</p>' + verseLink(s) + '</div></header>';
   }
   /* 1 · Situation */
   function playSituation(s) {
@@ -1196,10 +1260,64 @@
     return '<section class="chose">' + choiceArt(s, c, 'art-mini') +
       '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p>' + tone(c.kind) + '</div></section>';
   }
+  /* 3 · first, one quick shot, kick or throw (js/game.js). It always scores, whatever the choice was;
+     it is how the outcome is revealed, once per practice. Trying a different choice afterwards shows the
+     new outcome straight away. Each one made counts toward a trophy (five) and a day streak. */
+  var gameNow = null;
+  function gameOn() { return CFG.sportsGame !== false && !!window.CRGame; }
+  function dayKey(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function sportNow() {
+    var list = CRGame.sports, st = activeStudent(), pick = '';
+    if (play.mode === 'practice' && st) { var g = prog(st.id)._game || {}; pick = g.sport || list[(g.shots || 0) % list.length]; }
+    else {
+      try { pick = localStorage.getItem('choiceLab.sport') || ''; } catch (e) { /* no storage */ }
+      if (list.indexOf(pick) < 0) pick = list[Math.max(0, D.scenarios.map(function (x) { return x.id; }).indexOf(play.id)) % list.length];
+    }
+    return list.indexOf(pick) >= 0 ? pick : list[0];
+  }
+  function playShot(s, c) {
+    var mode = play.mode, st = activeStudent();
+    return '<div class="page play reflect outcome shot">' + playTop(mode, 3) +
+      '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1">Ready to find out?</h1></div></div>' +
+      '<section class="chose">' + choiceArt(s, c, 'art-mini') + '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p></div></section>' +
+      CRGame.html({ sport: sportNow(), avatar: mode === 'practice' && st ? avatar(st, 'md') : '' }) +
+      '<p class="shot-other"><button type="button" class="linklike" data-act="shot-skip">Skip the game and show me</button><button type="button" class="linklike" data-act="retry">Try a different choice</button></p>' +
+    '</div>';
+  }
+  function mountGame() {
+    var el = document.getElementById('sportsGame');
+    if (!el || !play || !window.CRGame) return;
+    gameNow = CRGame.mount(el, {
+      onSport: function (sp) {
+        var st = activeStudent();
+        if (play && play.mode === 'practice' && st) { var p = prog(st.id); (p._game || (p._game = { shots: 0, streak: 0, day: '' })).sport = sp; save(); }
+        else { try { localStorage.setItem('choiceLab.sport', sp); } catch (e) { /* no storage */ } }
+      },
+      onDone: shotDone
+    });
+  }
+  function shotDone(res) {
+    if (!play || play.step !== 3 || play.shot) return;
+    var out = { sport: res.sport, cheer: res.cheer, fresh: true }, st = activeStudent();
+    if (play.mode === 'practice' && st) {
+      var p = prog(st.id), g = p._game || (p._game = { shots: 0, streak: 0, day: '' });
+      var today = dayKey(new Date()), yesterday = dayKey(new Date(Date.now() - DAY));
+      g.shots = (g.shots || 0) + 1;
+      g.streak = g.day === today ? (g.streak || 1) : g.day === yesterday ? (g.streak || 0) + 1 : 1;
+      g.day = today;
+      out.shots = g.shots; out.streak = g.streak;
+      save();
+    } else out.sample = true;
+    play.shot = out;
+    render(); focusTitle();
+  }
   /* 3 · What could happen: the choice (cause) beside its likely outcome (effect) */
   function playOutcome(s) {
     var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode;
-    return '<div class="page play reflect outcome kind-' + c.kind + '">' + playTop(mode, 3) +
+    if (gameOn() && !play.shot) return playShot(s, c);
+    var won = play.shot && play.shot.cheer ? CRGame.reward(play.shot) : '';
+    if (play.shot) play.shot.fresh = false;
+    return '<div class="page play reflect outcome kind-' + c.kind + '">' + playTop(mode, 3) + won +
       '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1"' + rd('outcome') + '>' + lets(esc(K.heading)) + '</h1></div>' + speakBtn('outcome', 'Listen') + '</div>' +
       '<section class="cause" aria-label="Your choice and what could happen">' +
         '<figure class="cause-fig">' + choiceArt(s, c, 'art-cause') + '<figcaption><b>Your choice</b><span' + rd('outcome', 'You chose:') + '>' + esc(c.label) + '</span></figcaption></figure>' +
@@ -1208,6 +1326,7 @@
       '</section>' +
       '<section class="rcard impact readbox"><h2' + rd('outcome') + '>Why that could happen</h2><p' + rd('outcome') + '>' + said(c.impact) + '</p></section>' +
       (s.resource ? '<p class="resource">Learn more with a trusted adult: <a href="' + esc(s.resource.url) + '" target="_blank" rel="noopener">' + esc(s.resource.label) + '</a></p>' : '') +
+      (s.verse ? '<p class="verse-row">Scripture for this moment ' + verseLink(s) + '</p>' : '') +
       '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
       '<div class="retry-row"><button type="button" class="btn ghost block" data-act="retry">Try a different choice</button></div>' +
       '<div class="action-bar two"><button type="button" class="btn ghost" data-act="retry">Try a different choice</button>' +
@@ -1264,7 +1383,7 @@
   }
   function playReflect(s) {
     var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode, n = words(play.note), must = mode === 'practice', lv = D.level().id;
-    var values = '<section class="values' + (play.value ? ' is-chosen' : '') + '" id="valuesBox"><div class="values-head"><h2' + rd('reflect') + '>' + VALUE_ASK[lv] + '</h2>' +
+    var values = '<section class="values' + (play.value ? ' is-chosen' : '') + '" id="valuesBox"><div class="values-head"><h2' + rd('reflect') + '>' + (VALUE_ASK[lv] || VALUE_ASK.middle) + '</h2>' +
       '<span class="must" id="valueNeed">' + valueNeed() + '</span></div>' +
       '<div class="pills" role="group" aria-label="Choose one">' + D.values.map(function (v, i) {
         var on = play.value === v;
@@ -1277,7 +1396,7 @@
         '<label class="rform-q" for="reflectText"' + rd('reflect') + '>' + reflectQ(c) + '</label></section>' +
       '<form id="reflectForm" class="rform" novalidate>' +
         '<p class="hint" id="reflectHint"' + rd('reflect') + '>' + (must ? 'Write at least ' + MIN_WORDS + ' words in your own words. There are no wrong answers.' : 'Students write at least ' + MIN_WORDS + ' words here before they can finish. In a preview you can skip it.') + '</p>' +
-        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + STARTER[lv] + '">' + esc(play.note) + '</textarea>' +
+        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' +
         '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p>' +
         values +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
@@ -1307,7 +1426,10 @@
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
     return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
       '<header class="cmp-head"><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
-      '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span><span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span></p></div>' +
+      '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span>' +
+        (c.kind === 'strong' ? '<span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span>'
+          : '<span' + rd('complete') + '>' + w.sum + '</span><span class="cmp-better"><b' + rd('complete') + '>' + D.kind[c.kind].nextLabel + '</b><span' + rd('complete') + '>' + said(c.next) + '</span></span><span class="cmp-close"' + rd('complete') + '>' + said(c.close) + '</span>') +
+        '</p></div>' + (s.verse ? '<p class="verse-row">Scripture for this moment ' + verseLink(s) + '</p>' : '') +
       '<p class="cmp-listen">' + speakBtn('complete', 'Listen') + '</p>' +
       '<figure class="cmp-fig"><span class="art art-hero">' + A.effectPic(s, best, lookNow, 'Picture: ' + (best === c ? 'what your choice can lead to' : 'what a stronger step can lead to')) + '</span><figcaption>' + cap + '</figcaption></figure>' +
       '<section class="credit" aria-label="Courage Credits"><span class="sparks" aria-hidden="true">' + ICON.sparks + '</span><span class="sparks r" aria-hidden="true">' + ICON.sparks + '</span>' +
@@ -1342,6 +1464,10 @@
       if (!r || !r.tries.length) return;
       r.tries[r.tries.length - 1].note = text;
       r.value = play.value;
+      clockAdd();
+      var secs = (r.t || 0) + Math.round((play.ms || 0) / 1000);
+      play.ms = 0; delete r.t;
+      if (secs > 0) { r.tries[r.tries.length - 1].secs = secs; if (r.took == null) r.took = secs; }
       delete r.open;
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
       save();
@@ -1399,8 +1525,12 @@
     var r = rec(st.id, s.id), t = r.tries, f = choiceOf(s, t[0].c), l = choiceOf(s, t[t.length - 1].c), changed = t.length > 1 && f && l && f.id !== l.id;
     if (!f || !l) return '';
     var note = t.map(function (x) { return x.note; }).filter(Boolean).pop();
+    var again = t.filter(function (x) { return x.secs; }).pop();
+    var time = r.took ? '<p class="hist-time">' + ICON.clock + ' Time to finish: <strong>' + fmtDur(r.took) + '</strong>' +
+      (again && t.filter(function (x) { return x.secs; }).length > 1 ? ' · latest time through: <strong>' + fmtDur(again.secs) + '</strong>' : '') +
+      '<span> From opening the situation to finishing the reflection.</span></p>' : '';
     return '<details class="hist"><summary>' + art(s.id, 'art-thumb') +
-      '<span class="hist-main"><span class="row-tags">' + chip(s.topic) + (tag || '') + '<span class="when">' + fmtDate(t[t.length - 1].at) + '</span></span><strong>' + esc(s.title) + '</strong>' +
+      '<span class="hist-main"><span class="row-tags">' + chip(s.topic) + (tag || '') + '<span class="when">' + fmtDate(t[t.length - 1].at) + '</span>' + (r.took ? '<span class="when took">' + ICON.clock + fmtDur(r.took) + '</span>' : '') + '</span><strong>' + esc(s.title) + '</strong>' +
         '<span class="hist-choice">' + (changed ? '<b>First chose:</b> ' + esc(f.label) + ' <b>Then:</b> ' + esc(l.label) : '<b>Chose:</b> ' + esc(l.label)) + '</span></span>' +
       '<span class="hist-tone">' + tone(l.kind) + '<span class="chev" aria-hidden="true"></span></span></summary>' +
       '<div class="hist-body">' +
@@ -1412,6 +1542,7 @@
           '<div class="hbox wrote"><h4>What ' + esc(first(st.name)) + ' wrote</h4>' + (note ? '<p class="q">“' + esc(note) + '”</p>' : '<p>No written reflection was saved for this practice.</p>') + '</div>' +
         '</div>' +
         (r.value ? '<p class="hist-value">What mattered most to ' + esc(first(st.name)) + ': <strong>' + esc(r.value) + '</strong></p>' : '') +
+        time + (s.verse ? '<p class="verse-row">Scripture for this scenario ' + verseLink(s) + '</p>' : '') +
         '<p class="talk"><strong>Talk about it:</strong> ' + esc(s.talk) + '</p>' +
       '</div></details>';
   }
@@ -1422,6 +1553,10 @@
       return '<a href="#/parent/' + s.id + '" class="' + (s.id === sid ? 'is-on' : '') + '"' + (s.id === sid ? ' aria-current="page"' : '') + '>' + avatar(s, 'sm') + esc(first(s.name)) + '</a>';
     }).join('') + '</nav>' : '';
     return studentReport(st, { role: 'parent', top: backBtn('#/parent') + tabs });
+  }
+  function avgTime(sid, done) {
+    var ts = done.map(function (x) { return rec(sid, x.id).took; }).filter(Boolean);
+    return ts.length ? ' Average time: <strong>' + fmtDur(ts.reduce(function (a, b) { return a + b; }, 0) / ts.length) + '</strong> a practice.' : '';
   }
   /* one student's own profile and progress — shared by the parent and teacher views */
   function studentReport(st, ctx) {
@@ -1446,7 +1581,7 @@
       var all = D.scenarios.filter(function (s) { return s.topic === t.id; }), d = all.filter(function (s) { return isDone(sid, s.id); }).length;
       return '<li><span class="tname">' + esc(t.short || t.name) + '</span><span class="tbar" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '"><i style="width:' + (d / all.length * 100) + '%"></i></span><span class="tnum">' + d + '/' + all.length + '</span></li>';
     }).join('');
-    var assign = assignList(studentRowBtns(sid, ctx.role));
+    var assign = levelPick([st], esc(first(st.name))) + assignList(studentRowBtns(sid, ctx.role));
     var whoChip = function (id) { var t = who(id); return t ? '<span class="status assigned">' + t + '</span>' : ''; };
     var queued = w.concat(opts), startedN = queued.filter(function (id) { return isStarted(sid, id); }).length;
     var lastTry = done.length ? rec(sid, done[0].id).tries : null;
@@ -1472,7 +1607,7 @@
       '<section class="panel"><div class="block-head"><h2>Assigned and waiting</h2><p>' + (queued.length ? 'Everything in ' + fn + '’s “Up next”: who assigned it, and whether ' + fn + ' has started it. Optional ones come last.' : 'Nothing is waiting right now.') + '</p></div>' +
         (queued.length ? '<ul class="waitlist">' + waitRows + '</ul>' : '<p class="empty">' + (done.length ? fn + ' has finished everything assigned. ' : '') + 'Use “Assign practice to ' + fn + '” to add a practice.</p>') + '</section>' +
       fold('done', 'Completed practices',
-        done.length ? '<strong>' + plural(done.length, 'practice') + '</strong> finished · last one ' + fmtDate(lastTry[lastTry.length - 1].at).toLowerCase() + '. Open to see each choice, what ' + fn + ' read, and what ' + fn + ' wrote.' : 'Nothing completed yet.',
+        done.length ? '<strong>' + plural(done.length, 'practice') + '</strong> finished · last one ' + fmtDate(lastTry[lastTry.length - 1].at).toLowerCase() + '. Open to see each choice, what ' + fn + ' read, what ' + fn + ' wrote, and how long it took.' + avgTime(sid, done) : 'Nothing completed yet.',
         done.length ? '<div class="hists">' + done.map(function (s) { return historyItem(st, s, whoChip(s.id)); }).join('') + '</div>' : '<p class="empty">When ' + fn + ' finishes a practice, it appears here with the choice they made.</p>') +
       fold('choosing', 'How ' + fn + ' is choosing',
         done.length ? 'First picks: <strong>' + counts.strong + '</strong> “' + D.kind.strong.tag + '” · <strong>' + counts.mixed + '</strong> “' + D.kind.mixed.tag + '” · <strong>' + counts.risky + '</strong> “' + D.kind.risky.tag + '.” Open for what’s worth talking about.' : 'Shows up after ' + fn + ' finishes a practice.',
@@ -1582,9 +1717,12 @@
   function insight(s, sts) {
     var doneSts = sts.filter(function (st) { return isDone(st.id, s.id); }), n = doneSts.length, retried = 0, counts = {};
     s.choices.forEach(function (c) { counts[c.id] = 0; });
-    doneSts.forEach(function (st) { var t = rec(st.id, s.id).tries; if (counts[t[0].c] != null) counts[t[0].c]++; if (t.length > 1) retried++; });
+    var timed = [];
+    doneSts.forEach(function (st) { var q = rec(st.id, s.id), t = q.tries; if (counts[t[0].c] != null) counts[t[0].c]++; if (t.length > 1) retried++; if (q.took) timed.push(q.took); });
+    var avg = timed.length ? timed.reduce(function (a, b) { return a + b; }, 0) / timed.length : 0;
     return '<article class="insight"><header>' + art(s.id, 'art-thumb') +
-      '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + n + ' of ' + sts.length + ' done' + (retried ? ' · ' + retried + ' went back to try a different choice' : '') + '</p></div>' +
+      '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + n + ' of ' + sts.length + ' done' + (retried ? ' · ' + retried + ' went back to try a different choice' : '') +
+        (avg ? ' · ' + (timed.length > 1 ? 'average time ' : 'time ') + fmtDur(avg) : '') + '</p></div>' +
       (canPreview(s.id) ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>' : '') + '</header>' +
       (n ? '<ul class="cbars">' + s.choices.map(function (c) {
         var k = counts[c.id];
@@ -1609,7 +1747,7 @@
     var whoPick = sts.length ? '<label class="field who-pick"><span>Assign to</span><select id="assignWho" data-g="' + g.id + '">' +
       '<option value="all">Everyone in ' + esc(g.name) + ' (' + plural(sts.length, 'student') + ')</option>' +
       sts.map(function (st) { return '<option value="' + st.id + '"' + (one && one.id === st.id ? ' selected' : '') + '>Only ' + esc(st.name) + '</option>'; }).join('') + '</select></label>' : '';
-    var assign = whoPick + assignList(one ? studentRowBtns(one.id, 'teacher') : function (s) {
+    var assign = whoPick + levelPick(one ? [one] : sts, one ? esc(first(one.name)) : 'everyone in ' + esc(g.name)) + assignList(one ? studentRowBtns(one.id, 'teacher') : function (s) {
       return pairBtns('gassign', ' data-g="' + g.id + '" data-id="' + s.id + '"', g.assigned.indexOf(s.id) >= 0 ? 'assigned' : g.optional.indexOf(s.id) >= 0 ? 'optional' : '');
     });
     var cls = g.kind === 'Class' ? 'class' : 'group', optIds = g.optional.filter(D.scenario);
@@ -1674,7 +1812,7 @@
     var note = lockNote; lockNote = false;
     var bn = billNote; billNote = '';
     var b = billingOf(), has = !!b.paid, cur = has ? b.plan : '';
-    var anyPay = PAY.length > 0 && (MODE === 'guest' || MODE === 'adult');
+    var anyPay = PAY.length > 0 && (visitor() || MODE === 'adult');
     var btn = function (plan, label, cls) { return '<button type="button" class="btn ' + cls + '" data-act="subscribe" data-plan="' + plan + '">' + label + '</button>'; };
     var soon = '<p class="hint plan-soon">Sign-up opens when ChoiceLabs launches.</p>';
     var manage = b.manage ? '<button type="button" class="btn ghost" data-act="billing-portal">Manage billing</button>' : '';
@@ -1722,14 +1860,17 @@
       '<div class="ptop">' + backBtn('#/') + '</div>' +
       '<section class="phead"><p class="eyebrow">ChoiceLabs</p><h1>Pricing</h1><p class="lede">One plan for families and one for schools.</p></section>' +
       banner +
-      (note ? '<p class="banner">' + ICON.lock + ' Previews of the full library are for members. The free previews are on the <a href="#/">home page</a>.</p>' : '') +
+      (note ? '<p class="banner">' + ICON.lock + ' Opening the scenarios in the library needs a plan. ' + (has ? '' : trialFor('family-monthly') ? 'Start your ' + trialFor('family-monthly') + '-day free trial below. ' : 'Choose a plan below. ') + 'Two free previews are on the <a href="#/">home page</a>.</p>' : '') +
       '<p id="payMsg" class="voice-status" role="alert"></p>' +
       next + mine +
       '<div class="plans">' +
         '<article class="plan"><p class="eyebrow">For families</p><h2>Family Plan</h2>' +
           '<p class="price"><span class="amt"><strong>$4.99</strong>/month</span><em>or</em><span class="amt"><strong>$49.99</strong>/year</span></p>' +
           (fam.length && trialFor('family-monthly') && !has ? '<p class="plan-trial">Try it free for ' + trialFor('family-monthly') + ' days: add students, assign Labs and follow their progress.</p>' : '') +
-          '<ul class="plan-list">' + tick('Access to the Labs') + tick('Age and grade-level selection') + tick('Child profiles') + tick('Parent progress tracking') + '</ul>' +
+          '<ul class="plan-list">' + tick('7-day free trial') + tick('Access to all ' + D.scenarios.length + ' practice scenarios across ' + D.topics.length + ' topics') +
+            tick('Everyday scenarios plus an optional faith-based collection') + tick('Age and grade-level selection') + tick('Child profiles') +
+            tick('Outcomes and reflection prompts tied to your child’s choices') + tick('Parent progress tracking') + tick('Your child’s progress over time') +
+            tick('New scenarios added regularly') + '</ul>' +
           famEnd + '</article>' +
         '<article class="plan school"><p class="eyebrow">For schools</p><h2>School Plan <span class="plan-tag">Founding Pilot</span></h2>' +
           '<p class="price"><span class="amt"><strong>Enquire</strong></span></p>' +
@@ -1737,7 +1878,7 @@
           '<ul class="plan-list">' + tick('Teacher view with classes and groups') + tick('Assign to a class, a group or one student') + tick('See how the class is choosing') + tick('Student sign-in with access codes and PINs') + '</ul>' +
           schEnd + '</article>' +
       '</div>' +
-      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLabs never sees your card number. Prices are in US dollars.' + (MODE === 'guest' ? ' You’ll create a free ChoiceLabs account first.' : '') + ' The School Plan is by enquiry; nothing is charged for it here.'
+      '<p class="hint plan-foot">' + (anyPay ? 'Payments are handled by Stripe. ChoiceLabs never sees your card number. Prices are in US dollars.' + (visitor() ? ' You’ll create a free ChoiceLabs account first.' : '') + ' The School Plan is by enquiry; nothing is charged for it here.'
         : 'ChoiceLabs is still a prototype. Nothing can be bought here yet and no payment is taken.') + '</p>' +
     '</div>';
   }
@@ -1893,6 +2034,28 @@
         paintTheme();
         break;
       case 'lib-level': previewLevel = el.getAttribute('data-level'); render(true); break;
+      case 'locked':
+        /* the library can be browsed by anyone; opening a scenario needs a plan (its scripture link still opens) */
+        if (e.target.closest('a.verse')) return;
+        e.preventDefault();
+        lockNote = true; go('#/pricing');
+        break;
+      case 'shot-skip':
+        if (!play || play.step !== 3) return;
+        play.shot = { skipped: true }; render(); focusTitle();
+        break;
+      case 'assign-level':
+        var lvTo = el.getAttribute('data-level'), lvSts = (el.getAttribute('data-sids') || '').split(',').map(student).filter(Boolean);
+        if (!lvSts.length || !D.levels.some(function (l) { return l.id === lvTo; })) return;
+        var setLv = function () {
+          lvSts.forEach(function (x) { x.level = lvTo; });
+          save();
+          keepPlace(el, '[data-act="assign-level"][data-level="' + lvTo + '"]');
+        };
+        if (lvSts.length > 1) {
+          ask({ title: 'Set ' + D.level(lvTo).name + ' for all ' + lvSts.length + ' students?', body: 'Every practice they open will use the ' + D.level(lvTo).name + ' (' + D.level(lvTo).grades + ') wording. You can change one student back on their profile.', ok: 'Set grade level', then: setLv });
+        } else setLv();
+        break;
       case 'open-as':
         if (!student(el.getAttribute('data-sid'))) return;
         state.active = el.getAttribute('data-sid'); save(); sessionDone = []; go('#/student');
@@ -1946,7 +2109,7 @@
       case 'subscribe':
         var sp = el.getAttribute('data-plan');
         if (!PLAN_INFO[sp]) return;
-        if (MODE === 'guest') { wantPlan(sp); go('#/signup'); break; }
+        if (visitor()) { wantPlan(sp); go('#/signup'); break; }
         if (MODE === 'adult') payGo('/api/billing/checkout', { plan: sp }, el);
         break;
       case 'billing-portal': payGo('/api/billing/portal', {}, el); break;
@@ -2146,6 +2309,11 @@
     }
   });
   window.addEventListener('hashchange', function () { render(); });
+  /* the practice clock stops while the page is hidden */
+  document.addEventListener('visibilitychange', function () {
+    if (!play || play.mode !== 'practice') return;
+    if (document.visibilityState === 'hidden') { clockAdd(); play.at = 0; } else play.at = Date.now();
+  });
   window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); if (live() && (sync.timer || sync.busy)) flush(true); });
   /* save before the page is hidden; when it comes back, pick up changes made on other devices */
   document.addEventListener('visibilitychange', function () {
@@ -2184,7 +2352,7 @@
       D.setLevel(L.id);
       D.scenarios.forEach(function (sc) {
         ['preview', 'practice'].forEach(function (mode) {
-          play = { id: sc.id, mode: mode, step: 1, sel: null, note: '', value: null, first: true };
+          play = { id: sc.id, mode: mode, step: 1, sel: null, note: '', value: null, first: true, shot: { skipped: true } };
           grab(playSituation(sc)); grab(playChoose(sc));
           sc.choices.forEach(function (c) {
             play.sel = c.id;
@@ -2203,7 +2371,9 @@
     return out;
   }
   if (/[?&]lines\b/.test(location.search)) {
-    var vl = voiceLines(), json = '[\n' + vl.map(function (x) { return JSON.stringify(x); }).join(',\n') + '\n]\n';
+    /* this page is made before anyone is signed in: it only needs an empty set of profiles */
+    if (!state) state = emptyState();
+    var vl = voiceLines(), json ='[\n' + vl.map(function (x) { return JSON.stringify(x); }).join(',\n') + '\n]\n';
     var chars = vl.reduce(function (a, x) { return a + x[1].length; }, 0);
     app.innerHTML = '<div class="page"><h1>Every sentence read aloud</h1><p>' + vl.length + ' sentences, ' + chars.toLocaleString() + ' characters. Save this as <strong>audio/lines.json</strong>, then run tools/record-voice.js.</p>' +
       '<p><a class="btn primary" download="lines.json" href="data:application/json;charset=utf-8,' + encodeURIComponent(json) + '">Download lines.json</a></p><pre id="voiceLines" style="white-space:pre-wrap">' + esc(json) + '</pre></div>';

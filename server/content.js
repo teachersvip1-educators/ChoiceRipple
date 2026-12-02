@@ -23,7 +23,7 @@ function readFiles() {
   run('js/data.js');
   run('js/data-faith.js');
   const wording = {};
-  ctx.CRData.addLevels = o => { Object.keys(o).forEach(id => { wording[id] = o[id]; }); };
+  ctx.CRData.addLevels = o => { Object.keys(o).forEach(id => { wording[id] = Object.assign(wording[id] || {}, o[id]); }); };
   fs.readdirSync(path.join(ROOT, 'js')).filter(f => /^levels-\d+\.js$/.test(f)).sort((a, b) => parseInt(a.slice(7), 10) - parseInt(b.slice(7), 10))
     .forEach(f => run('js/' + f));
   ctx.CRData.setLevel('middle');

@@ -1,10 +1,13 @@
 /* ChoiceLabs — Faith and Spiritual Growth: 16 scenarios in four topics.
    Faith-based practice that families, churches and schools can choose to assign.
-   Same shape as the scenarios in data.js; loaded after it. */
+   Same shape as the scenarios in data.js; loaded after it.
+   verse: the scripture that goes with the scenario. `ref` is what people read; `usfm` is
+   BOOK.chapter.verse, used to link straight to that passage in an online Bible. */
 CRData.add([
   /* ───────── Fear and trusting God ───────── */
   {
     id: 'surgery', topic: 'trust', title: 'The night before surgery', place: 'Your bedroom · late at night',
+    verse: { ref: 'Philippians 4:6–7', usfm: 'PHP.4.6-7' },
     text: 'Grandpa Samuel has heart surgery in the morning. The house is quiet, but your chest feels tight and your mind keeps racing. Down the hall, you can see the light under Mom’s door.',
     ask: 'It’s late and you can’t sleep. What do you do?',
     alt: 'In a dark bedroom at night, you sit hugging your arms and looking worried.',
@@ -28,6 +31,7 @@ CRData.add([
   },
   {
     id: 'newschool', topic: 'trust', title: 'First day, new school', place: 'School gate · first morning',
+    verse: { ref: 'Joshua 1:9', usfm: 'JOS.1.9' },
     text: 'Your family moved over the summer. Now Dad’s car is stopped at the gate of a school where you know nobody. Your stomach flips. Dad asks, “Ready?” A girl named Thandiwe walks past and gives a small wave.',
     ask: 'The bell rings in five minutes. What do you do?',
     alt: 'At a school gate, you stand nervous and tense beside your dad while a girl smiles and waves.',
@@ -51,6 +55,7 @@ CRData.add([
   },
   {
     id: 'storm', topic: 'trust', title: 'When the lights go out', place: 'Grandma’s house · a stormy night',
+    verse: { ref: 'Psalm 56:3', usfm: 'PSA.56.3' },
     text: 'Thunder shakes the windows at Grandma’s house, and then the power goes out. Your little brother Eli grabs your arm and whispers, “I’m scared.” Your own heart is pounding. Grandma is in the kitchen.',
     ask: 'It’s dark and Eli is holding on. What now?',
     alt: 'In a dark living room during a storm, you look scared while your little brother huddles close.',
@@ -74,6 +79,7 @@ CRData.add([
   },
   {
     id: 'tryout', topic: 'trust', title: 'Still nervous after praying', place: 'Soccer field · tryout day',
+    verse: { ref: 'Isaiah 41:10', usfm: 'ISA.41.10' },
     text: 'You prayed about today’s soccer tryout all week. Now your hands are shaking anyway. Your friend Jaylen looks over and says, “You prayed, right? So why are you still nervous?” Coach calls the next group.',
     ask: 'Your group is next. What do you do?',
     alt: 'On a soccer field, you press your hands together and look nervous while a friend shrugs and a coach waits.',
@@ -99,6 +105,7 @@ CRData.add([
   /* ───────── Prayer and patience ───────── */
   {
     id: 'unanswered', topic: 'prayer', title: 'Still no answer', place: 'Kitchen table · after dinner',
+    verse: { ref: 'Psalm 27:14', usfm: 'PSA.27.14' },
     text: 'Dad lost his job two months ago. You have prayed every night for him to find a new one. Tonight he closes his laptop and sighs again. Your throat feels tight. Mom is drying dishes nearby.',
     ask: 'Nothing seems to be changing. What do you do?',
     alt: 'At home, you sit with your hands together looking down while your dad holds his head and your mom looks on with care.',
@@ -122,6 +129,7 @@ CRData.add([
   },
   {
     id: 'waiting', topic: 'prayer', title: 'Waiting for Biscuit', place: 'Front window · three days later',
+    verse: { ref: 'Psalm 130:5', usfm: 'PSA.130.5' },
     text: 'Your dog Biscuit slipped out the gate three days ago. You have prayed every morning. Now it’s getting dark, and your neighbor Mirae texts, “I think I saw a dog by the creek.” Your heart jumps. Dad is in the garage.',
     ask: 'It’s almost dark outside. What do you do?',
     alt: 'At home in the evening, you hold your phone and look hopeful as a message arrives.',
@@ -145,6 +153,7 @@ CRData.add([
   },
   {
     id: 'pointless', topic: 'prayer', title: 'Talking to the ceiling', place: 'Cafeteria · lunch',
+    verse: { ref: 'Jeremiah 29:12', usfm: 'JER.29.12' },
     text: 'At lunch you mention that you prayed for your sick cousin. Felix shrugs and says, “Praying doesn’t do anything. You’re just talking to the ceiling.” He isn’t being mean, but your face gets warm.',
     ask: 'Felix is waiting for you to answer. What do you say?',
     alt: 'At a cafeteria table, you look embarrassed with one hand half raised while a friend shrugs.',
@@ -168,6 +177,7 @@ CRData.add([
   },
   {
     id: 'toobusy', topic: 'prayer', title: 'The week got away', place: 'Youth group · Sunday morning',
+    verse: { ref: 'Lamentations 3:22–23', usfm: 'LAM.3.22-23' },
     text: 'Last week your youth leader, Mr. Bello, asked everyone to try praying for five minutes a day. You meant to. Then came homework, practice and videos. Now Hyun-woo says he did all seven days, and it’s your turn to share.',
     ask: 'Everyone is looking at you. What do you say?',
     alt: 'In a church room, you look uneasy and rub the back of your neck while your youth leader smiles and a boy looks happy.',
@@ -195,6 +205,7 @@ CRData.add([
   /* ───────── Forgiveness and grace ───────── */
   {
     id: 'promise', topic: 'forgiveness', title: 'A promise that broke', place: 'School gate · Monday morning',
+    verse: { ref: 'Colossians 3:13', usfm: 'COL.3.13' },
     text: 'Ibrahim promised to come to your piano recital on Saturday. His seat stayed empty. Now he runs up and says, “I’m really sorry. I went to the arcade and forgot.” Your chest feels tight.',
     ask: 'Ibrahim is waiting for your answer. What do you say?',
     alt: 'At the school gate, a boy holds his hands together and says sorry while you stand with your arms crossed, hurt.',
@@ -218,6 +229,7 @@ CRData.add([
   },
   {
     id: 'spilled', topic: 'forgiveness', title: 'The ruined drawing', place: 'Living room · Saturday afternoon',
+    verse: { ref: 'Ephesians 4:32', usfm: 'EPH.4.32' },
     text: 'You spent three days on a drawing for the art fair. Your little sister Mei reaches for the markers and knocks juice all over it. She starts to cry. “I didn’t mean to!” Your hands shake.',
     ask: 'Your drawing is soaked. What do you do next?',
     alt: 'In a living room, you grip a ruined drawing and look angry while your little sister cries with her hands over her face.',
@@ -241,6 +253,7 @@ CRData.add([
   },
   {
     id: 'sorryagain', topic: 'forgiveness', title: 'Sorry, again', place: 'Church hall · before youth group',
+    verse: { ref: 'Matthew 18:15', usfm: 'MAT.18.15' },
     text: 'Bronwyn shoves you off the end of the bench, hard. Your elbow stings. “Sorry, just kidding,” she says. It is the third time this month. Someone whispers, “You’re supposed to forgive her.”',
     ask: 'Your elbow still hurts. What do you do?',
     alt: 'In a church hall, a girl smirks with a hand on her hip while you hug your sore arm and look hurt.',
@@ -264,6 +277,7 @@ CRData.add([
   },
   {
     id: 'replay', topic: 'forgiveness', title: 'Still feeling awful', place: 'Your bedroom · late at night',
+    verse: { ref: 'Psalm 103:12', usfm: 'PSA.103.12' },
     text: 'This afternoon you yelled, “You ruin everything!” at your little brother Tavita. You said sorry at dinner and he hugged you. Now it is late, and the words keep replaying. Your stomach feels heavy.',
     ask: 'You can’t stop thinking about it. What do you do?',
     alt: 'In a dark bedroom, you sit up holding your head and look full of regret.',
@@ -289,6 +303,7 @@ CRData.add([
   /* ───────── Identity, purpose, and doing what is right ───────── */
   {
     id: 'churchkid', topic: 'identity', title: 'Teased about church', place: 'Cafeteria · Monday lunch',
+    verse: { ref: '1 Peter 3:15', usfm: '1PE.3.15' },
     text: 'You mention that you went to church yesterday. Declan laughs so loudly that the whole table looks up. “Wait, you actually believe that stuff? That’s so weird.” Your ears burn.',
     ask: 'The table is waiting. What do you say?',
     alt: 'At a cafeteria table, a boy laughs and points at you while you rub the back of your neck, embarrassed.',
@@ -312,6 +327,7 @@ CRData.add([
   },
   {
     id: 'lapcount', topic: 'identity', title: 'Two laps short', place: 'School field · fitness test',
+    verse: { ref: 'Luke 16:10', usfm: 'LUK.16.10' },
     text: 'Everyone counts their own laps today. Twenty laps gets your name on the gym wall. You ran eighteen, and your legs are shaking. Coach Rivera lifts the clipboard. “How many?” Nobody else was counting yours.',
     ask: 'Coach is waiting for your number. What do you say?',
     alt: 'On a school field, a coach holds a clipboard and waits for your answer while you rub the back of your neck, thinking hard.',
@@ -335,6 +351,7 @@ CRData.add([
   },
   {
     id: 'nogift', topic: 'identity', title: 'Everyone has a gift', place: 'Church lobby · after service',
+    verse: { ref: '1 Peter 4:10', usfm: '1PE.4.10' },
     text: 'The talent night sign-up sheet is filling up. Sena is singing. Kofi is playing drums. You hold the pencil and can’t think of one thing you are good at. Your throat gets tight.',
     ask: 'The pencil is still in your hand. What do you do?',
     alt: 'In a church lobby, you hold a pencil and look down while a girl waves happily and a boy smiles nearby.',
@@ -358,6 +375,7 @@ CRData.add([
   },
   {
     id: 'labpartner', topic: 'identity', title: 'The partner nobody picked', place: 'Science lab · partner day',
+    verse: { ref: 'Philippians 2:4', usfm: 'PHP.2.4' },
     text: 'Mr. Bello says, “Find a partner.” Your best friend Hana waves you over. You have waited all week for this. Then you see Wendell, the new kid, standing alone and staring at the floor.',
     ask: 'Hana is waving. Wendell is alone. What do you do?',
     alt: 'In a science lab, your friend waves happily at you while a new boy stands alone looking down, and you look unsure.',

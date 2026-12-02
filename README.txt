@@ -24,11 +24,15 @@ What's inside
 -------------
 index.html          App shell
 css/styles.css      Styling (phone-first; dark and light views, ripple rings)
-js/data.js          Sections, the 12 topics, the three grade levels, and the
+js/data.js          Sections, the 12 topics, the grade levels, and the
                     32 Everyday Life scenarios
-js/data-faith.js    The 16 Faith and Spiritual Growth scenarios
+js/data-faith.js    The 16 Faith and Spiritual Growth scenarios, each with its
+                    scripture (verse: the reference, and the link code)
 js/levels-1.js to   The same 48 scenarios reworded for Grades 3-5 and for K-2
 js/levels-4.js      (the wording in data.js and data-faith.js is Grades 6-8)
+js/levels-5.js      High school (Grades 9-12) wording for the 16 faith scenarios
+js/levels-6.js      Adult wording for the 16 faith scenarios
+js/game.js          The quick sports action on step 3 (see "The step 3 game")
 audio/voices.js     The recorded read-aloud voices (empty until one is recorded)
 audio/lines.json    Every sentence the app reads aloud, for the recorder
 tools/record-voice.js  Records those sentences with an ElevenLabs voice
@@ -76,15 +80,60 @@ who creates it:
   Early elementary   K-2
   Upper elementary   Grades 3-5
   Middle school      Grades 6-8
+  High school        Grades 9-12   (faith-based collection)
+  Adult              Ages 18+      (faith-based collection)
+High school and Adult wording is written for the 16 Faith and Spiritual
+Growth scenarios. An Everyday Life scenario opened at those levels uses
+the Grades 6-8 wording, and the app says so where the level is chosen.
+The High school version keeps the same situation in an older voice. The
+Adult version is the adult-life version of the same moment (a new job
+instead of a new school, a parent's surgery, a work lunch), with its own
+title and place; the pictures and the three choices stay the same, so a
+few pictures still show the school-age setting.
 It sets the reading level of every practice the student opens: the
 situation, the three choices, what could happen, the next step, the
 reflection question and the closing line are all written separately for
 each level (shorter sentences and simpler words for younger students). The
 people, the pictures, the three choices and which choice helps are the same
 at every level, so a class can still talk about one scenario together.
-A parent or teacher can change the level later under "Grade level and
-voice" on the student's profile; the student cannot. In the library and in
-any preview, adults can switch the grade level to read each version.
+A parent or teacher chooses the level in plain view while assigning: the
+"Assign practice" section starts with "Grade level for <name>" (on a class
+page, "for everyone in <class>", which asks before changing every
+student). It can also be changed under "Grade level and voice" on the
+student's profile; the student cannot change it. In the library and in any
+preview, adults can switch the grade level to read each version.
+
+Scripture
+---------
+Each faith-based scenario has a scripture (for example Joshua 1:9 for
+"First day, new school"). It shows as a small link on the situation, the
+outcome and the complete page, in the library, and in the adult's review,
+and opens that passage at bible.com in a new tab. The version is NIrV for
+K-5 and NIV for the older levels, or the one set in bibleVersion (see
+Switches). The references are in js/data-faith.js (verse: ref and usfm).
+
+The step 3 game
+---------------
+Before the outcome of a choice is shown, the student takes one quick shot
+(basketball), kick (soccer) or throw (football): tap the picture or the
+big button. Every try scores, whatever the choice was, so there is no
+penalty for a less helpful choice; stopping the moving dot in the middle
+only changes the cheer. Then the outcome appears with a small reward
+strip: how many they have made, five dots toward a trophy, and a streak
+for practicing on back-to-back days. The game plays once per practice:
+"Try a different choice" shows the new outcome straight away. Students can
+change the sport or skip the game, and people who ask their device for
+less motion get the result without the animation. Turn it off with
+sportsGame: false (see Switches).
+
+Time taken
+----------
+The app keeps how long each practice takes, from opening the situation to
+finishing the reflection (a pause of more than 5 minutes counts as 5, and
+time with the page hidden is not counted). Parents and teachers see it in
+"Completed practices" (beside each one, with an average), and teachers see
+the class's average time for each assigned scenario. Practices finished
+before this was added show no time.
 
 How it works
 ------------
@@ -191,17 +240,30 @@ version. On the real site, students always sign in with their code and PIN.
   In the demo the PIN is a preview of the flow, not real protection: the
   Parent and Teacher tabs are open to anyone using the browser.
 
-membersOnlyPreviews (off by default): for when the website is officially up.
+membersOnlyPreviews (on): the full library can be browsed by anyone, but
+opening a scenario needs a plan.
   Off  Anyone can preview every scenario in the full library.
   On   Only the two free previews open (one Everyday Life, one
-       Faith-based). Every other scenario in the library shows
-       "Members only" and leads to the Pricing page.
+       Faith-based). Every other scenario in the library shows "Unlock"
+       and leads to the Pricing page, where the free trial starts.
+       Students are not affected: they open what is assigned to them.
   To look at it without editing the file, add ?members=on to the address
   before the #, for example  index.html?members=on#/library
   On the real site, an account with a paid plan (or in its free trial) can
   open every preview, and so can one given the "member" plan by hand
-  (npm run admin -- set-plan <email> member). paidMember: true unlocks
-  everything for everyone.
+  (npm run admin -- set-plan <email> member) or whose email is in the
+  Railway variable MEMBER_EMAILS (commas between emails): use that for
+  your own account so you can open everything without paying.
+  paidMember: true unlocks everything for everyone, for a copy opened on
+  your own computer.
+
+sportsGame (on): the quick sports action on step 3 (see "The step 3 game").
+  On   One shot, kick or throw reveals the outcome, once per practice.
+  Off  The outcome is shown straight away.
+
+bibleVersion (empty = automatic): which Bible the scripture links open.
+  ''   NIrV for K-5, NIV for the older levels.
+  Or 'NIV', 'NIRV', 'KJV', 'NKJV', 'ESV' or 'NLT' for every level.
 
 requirePlan (off by default): a plan is needed to use the Parent and
 Teacher views. Only on the real site with accounts.
@@ -396,9 +458,9 @@ in (the student's own reflection) and their credit total are still read
 by the device's voice.
 
 1. On elevenlabs.io, pick a paid plan (the free plan does not allow use in
-   a product). All three grade levels come to about 162,000 characters per
-   voice: Creator covers one voice over two months; Pro covers two or
-   three voices in one month. Cancel or drop to a smaller plan afterwards.
+   a product). Every level together comes to about 214,000 characters per
+   voice (4,797 sentences): Creator covers one voice over about three
+   months; Pro covers two voices in one month. Cancel or drop to a smaller plan afterwards.
 2. Choose a voice (Voice Library -> add it to My Voices) and create an API
    key (Developers -> API Keys). Put the key on the first line of
    tools/elevenlabs-key.txt (git ignores that file) or in the environment

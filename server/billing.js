@@ -13,6 +13,8 @@
      PUBLIC_URL                     the site's address, if Stripe should send people back somewhere
                                     other than the address they came from
      FAMILY_TRIAL_DAYS              free days before the first Family Plan charge (default 7; 0 = no trial)
+     MEMBER_EMAILS                  emails of accounts that get everything without paying (yours, a tester's),
+                                    with commas between them
 
    Free trial: the Family Plan (monthly and yearly) starts with a free trial, once per account.
    The card is taken at checkout and first charged when the trial ends; cancelling before then
@@ -59,10 +61,14 @@ function planOfPrice(price) { return Object.keys(PLANS).filter(p => priceOf(p) &
 /* the plans that can be bought right now */
 function available() { return on() ? Object.keys(PLANS).filter(priceOf) : []; }
 
-function isPaid(row) { return !!row && (row.plan === 'member' || PAID.indexOf(row.billing_status) >= 0); }
+/* accounts that have everything without paying: the "member" plan set by hand (npm run admin -- set-plan),
+   or an email listed in the Railway variable MEMBER_EMAILS (commas between them), for the owner and helpers */
+function memberEmails() { return (process.env.MEMBER_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(Boolean); }
+function byHand(row) { return !!row && (row.plan === 'member' || (!!row.email && memberEmails().indexOf(String(row.email).toLowerCase()) >= 0)); }
+function isPaid(row) { return !!row && (byHand(row) || PAID.indexOf(row.billing_status) >= 0); }
 /* how many students the account's plan allows (0 = no limit) */
 function limitOf(row) {
-  if (!row || row.plan === 'member' || PAID.indexOf(row.billing_status) < 0) return 0;
+  if (!row || byHand(row) || PAID.indexOf(row.billing_status) < 0) return 0;
   return (PLANS[row.billing_plan] || {}).limit || 0;
 }
 /* what the app is told about an account's plan */
@@ -78,7 +84,7 @@ function summary(row) {
     renews: row.billing_renews_at ? new Date(row.billing_renews_at).toISOString() : null,
     ending: !!row.billing_cancel_at_end,
     manage: !!row.stripe_customer_id && on(),
-    byHand: row.plan === 'member',
+    byHand: byHand(row),
     trialDays: trialOk(row) ? trialDays() : 0
   };
 }
