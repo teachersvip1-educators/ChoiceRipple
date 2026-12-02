@@ -1278,3 +1278,82 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 .row.is-locked { cursor: pointer; }
 .row.is-locked .art { opacity: .8; }
 .row .btn.primary.lockbtn { white-space: nowrap; }
+
+/* ───────── the step 3 game, part 2: the player, sound button, scoreboard, crowd, Perfect, trophies ───────── */
+.sg-tools { display: flex; align-items: center; gap: 8px; }
+.sg-sound { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 16px; border: 1px solid var(--line); background: rgba(var(--veil), .06); color: var(--ink-2); cursor: pointer; transition: color .15s, border-color .15s; }
+.sg-sound:hover { color: var(--hi); border-color: var(--violet-bright); }
+.sg-sound[aria-pressed="false"] { color: var(--muted); }
+/* the student's own character is the player's head: placed and moved by js/game.js */
+.sg-you { left: 0; top: 0; bottom: auto; width: 7.5%; min-width: 0; max-width: none; background: #f0c49c; box-shadow: 0 0 0 2px rgba(255, 255, 255, .92), 0 4px 10px rgba(0, 0, 0, .35); transition: none; will-change: transform; }
+.sg-you .avatar { width: 100%; height: 100%; border: 0; box-shadow: none; }
+.sg.is-flying .sg-you { transform: none; }
+.sg-board-l { font: 800 8px/1 var(--font); letter-spacing: .14em; fill: #9aa3d8; }
+.sg-board-n { font: 800 19px/1 var(--display); fill: #fff; }
+.sg-board-n.is-up { fill: #7dffb0; transform-box: fill-box; transform-origin: center; animation: sgPop .5s cubic-bezier(.2, 1.8, .4, 1) both; }
+.sg-board-p { font: 800 15px/1 var(--display); fill: #7dffb0; }
+.sg-board-p.is-up { animation: sgPlus 1.1s ease-out both; }
+.sg.is-scored .sg-fan { transform-box: fill-box; animation: sgFan .42s ease-in-out 3; }
+.sg.is-scored .sg-fan.f1 { animation-delay: .06s; }
+.sg.is-scored .sg-fan.f2 { animation-delay: .12s; }
+.sg.is-scored .sg-fan.f3 { animation-delay: .18s; }
+.sg.is-scored .sg-flash { animation: sgFlash .5s ease-out 2; }
+.sg.is-scored .sg-flash.f1 { animation-delay: .16s; }
+.sg.is-scored .sg-flash.f2 { animation-delay: .31s; }
+.sg.is-scored .sg-stage { animation: sgShake .38s ease-in-out; }
+.sg-cheer.is-gold { fill: #ffe27a; }
+.sg-aim { position: relative; max-width: 440px; margin: 16px auto 0; }
+.sg-aim .sg-meter { max-width: none; margin: 0; }
+.sg-rate { position: absolute; z-index: 2; left: 50%; top: -36px; padding: 6px 13px; border-radius: 99px; font: 800 14px/1 var(--font); white-space: nowrap; background: #fff; color: #1c2242; box-shadow: 0 6px 16px rgba(0, 0, 0, .35); pointer-events: none; opacity: 0; transform: translateX(-50%) scale(.4); }
+.sg-rate.is-on { opacity: 1; transform: translateX(-50%) scale(1); transition: transform .25s cubic-bezier(.2, 1.8, .4, 1), opacity .15s; }
+.sg-rate.is-perfect { background: linear-gradient(140deg, #ffe27a, #ffb52e); color: #4a2c00; }
+.sg-hint strong { color: #ffc23d; }
+.sg-reward.is-trophy { border-color: rgba(255, 200, 80, .6); background: linear-gradient(120deg, rgba(255, 210, 63, .22), rgba(145, 111, 255, .18)); }
+.sg-reward-ball { position: relative; }
+.sg-reward.is-trophy .sg-reward-ball { background: linear-gradient(140deg, #ffe27a, #ffb52e); }
+.sg-reward.is-trophy .sg-reward-ball .sg-trophy { width: 28px; height: 28px; color: #5a3600; }
+.sg-reward.is-trophy.is-fresh .sg-reward-ball { animation: sgPop .7s cubic-bezier(.2, 1.9, .4, 1) .1s both; }
+.sg-burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+.sg-burst i { position: absolute; left: -3px; top: -3px; width: 7px; height: 7px; border-radius: 2px; background: var(--c); animation: sgBurst .95s ease-out .2s both; }
+.sg-chip.star, .sg-star { color: #ffc23d; }
+.sg-case { display: flex; align-items: center; gap: 14px; margin: 18px 0 0; padding: 12px 16px; border-radius: 20px; border: 1px solid var(--violet-line); background: linear-gradient(120deg, rgba(145, 111, 255, .16), rgba(53, 199, 214, .12)); }
+.sg-case p { margin: 0; }
+.sg-case-nums { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; font-size: 15.5px; color: var(--ink-2); }
+.sg-case-nums span { display: inline-flex; align-items: center; gap: 5px; }
+.sg-case-nums strong { color: var(--hi); font: 800 19px/1 var(--display); }
+.sg-case-nums .hot { color: #ff9a3d; }
+.sg-case-nums svg { align-self: center; }
+@keyframes sgPlus { 0% { opacity: 0; transform: translateY(6px); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-16px); } }
+@keyframes sgFan { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes sgFlash { 0%, 100% { opacity: 0; } 30% { opacity: .95; } }
+@keyframes sgShake { 0%, 100% { transform: translate(0, 0); } 20% { transform: translate(-3px, 1px); } 40% { transform: translate(3px, -2px); } 60% { transform: translate(-2px, 2px); } 80% { transform: translate(2px, 0); } }
+@keyframes sgBurst { 0% { transform: rotate(var(--a)) translateX(0) scale(.4); opacity: 1; } 100% { transform: rotate(var(--a)) translateX(var(--d)) scale(1); opacity: 0; } }
+@media (max-width: 560px) {
+  .sg-sound { width: 42px; height: 42px; }
+  .sg-case { padding: 11px 13px; gap: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sg.is-scored .sg-fan, .sg.is-scored .sg-flash, .sg.is-scored .sg-stage, .sg-board-n.is-up, .sg-board-p.is-up, .sg-burst i, .sg-reward.is-trophy.is-fresh .sg-reward-ball { animation: none; }
+  .sg-board-p.is-up { opacity: 1; }
+  .sg-rate.is-on { transition: none; }
+}
+
+/* ───────── the step 3 game, first-person: swipe up on the picture ───────── */
+.sg-stage { aspect-ratio: 400 / 300; touch-action: none; cursor: grab; }
+.sg.is-drag .sg-stage { cursor: grabbing; }
+.sg.is-flying .sg-stage, .sg.is-scored .sg-stage { cursor: default; }
+.sg-tap { left: 60%; top: 70%; animation: sgTap 1.1s ease-in-out infinite; }
+.sg-tap::after { left: -4px; bottom: 9px; }
+.sg.is-drag .sg-tap, .sg.is-drag .sg-chevs, .sg.is-flying .sg-chevs, .sg.is-scored .sg-chevs { display: none; }
+.sg-chev { fill: none; stroke: #fff; stroke-width: 4.500; stroke-linecap: round; stroke-linejoin: round; opacity: 0; animation: sgChev 1.2s ease-in-out infinite; }
+.sg-chev.c2 { animation-delay: .16s; }
+.sg-chev.c3 { animation-delay: .32s; }
+.sg-cheer { font-size: 30px; }
+.sg-cheer.is-long { font-size: 22px; }
+.sg-go { min-width: 0; gap: 10px; font-size: 16px; padding-top: 10px; padding-bottom: 10px; }
+.sg-go b { color: var(--hi); }
+.sg-go .sg-ico { width: 22px; height: 22px; }
+.sg-hint span { color: var(--ink-2); }
+@keyframes sgChev { 0%, 100% { opacity: 0; } 40% { opacity: .95; } }
+@media (max-width: 560px) { .sg-go { width: auto; } .sg-cheer { font-size: 32px; } .sg-cheer.is-long { font-size: 24px; } }
+@media (prefers-reduced-motion: reduce) { .sg-chev { animation: none; opacity: .7; } }

@@ -908,6 +908,7 @@
     document.body.setAttribute('data-view', r.name);
     document.body.setAttribute('data-mode', MODE);
     if (!keepScroll) window.scrollTo(0, 0);
+    gameIntoView();
     if (pendingAssign) {
       pendingAssign = false;
       var fa = document.getElementById('fold-assign');
@@ -950,7 +951,7 @@
       '<section class="steps3 five" aria-label="How a practice works">' +
         '<div class="step3"><span class="num">1</span><div><h3>Situation</h3><p>A short real-life moment with a picture. Listen reads it aloud.</p></div></div>' +
         '<div class="step3"><span class="num">2</span><div><h3>Your choice</h3><p>Three honest options, each with a picture of what it looks like.</p></div></div>' +
-        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>One quick shot, kick or throw, then the likely outcome of that exact choice.</p></div></div>' +
+        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>Swipe to take one quick shot, kick or throw, then see the likely outcome of that exact choice.</p></div></div>' +
         '<div class="step3"><span class="num">4</span><div><h3>Reflect</h3><p>Write why you chose it and what you’d do next time, in 10 words or more.</p></div></div>' +
         '<div class="step3"><span class="num">5</span><div><h3>Complete</h3><p>A message for that choice, Courage Credits, and the next practice.</p></div></div>' +
       '</section>' +
@@ -1118,7 +1119,7 @@
         '<div class="me-main"><p class="eyebrow">' + gradeText(st) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
-      '</section>' + up +
+      '</section>' + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
@@ -1280,7 +1281,7 @@
     return '<div class="page play reflect outcome shot">' + playTop(mode, 3) +
       '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1">Ready to find out?</h1></div></div>' +
       '<section class="chose">' + choiceArt(s, c, 'art-mini') + '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p></div></section>' +
-      CRGame.html({ sport: sportNow(), avatar: mode === 'practice' && st ? avatar(st, 'md') : '' }) +
+      CRGame.html({ sport: sportNow(), count: mode === 'practice' && st ? (prog(st.id)._game || {}).shots || 0 : 0 }) +
       '<p class="shot-other"><button type="button" class="linklike" data-act="shot-skip">Skip the game and show me</button><button type="button" class="linklike" data-act="retry">Try a different choice</button></p>' +
     '</div>';
   }
@@ -1296,13 +1297,21 @@
       onDone: shotDone
     });
   }
+  /* bring the whole game into view, so the picture and the big button are both on screen */
+  function gameIntoView() {
+    var el = document.getElementById('sportsGame');
+    if (!el) return;
+    var box = el.getBoundingClientRect(), vh = window.innerHeight || 0;
+    if (vh && box.bottom > vh - 8) window.scrollBy(0, Math.max(0, Math.min(box.top - 76, box.bottom - vh + 16)));
+  }
   function shotDone(res) {
     if (!play || play.step !== 3 || play.shot) return;
-    var out = { sport: res.sport, cheer: res.cheer, fresh: true }, st = activeStudent();
+    var out = { sport: res.sport, cheer: res.cheer, perfect: !!res.perfect, fresh: true }, st = activeStudent();
     if (play.mode === 'practice' && st) {
       var p = prog(st.id), g = p._game || (p._game = { shots: 0, streak: 0, day: '' });
       var today = dayKey(new Date()), yesterday = dayKey(new Date(Date.now() - DAY));
       g.shots = (g.shots || 0) + 1;
+      if (res.perfect) g.perfect = (g.perfect || 0) + 1;
       g.streak = g.day === today ? (g.streak || 1) : g.day === yesterday ? (g.streak || 0) + 1 : 1;
       g.day = today;
       out.shots = g.shots; out.streak = g.streak;

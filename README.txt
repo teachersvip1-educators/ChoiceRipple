@@ -114,17 +114,23 @@ Switches). The references are in js/data-faith.js (verse: ref and usfm).
 
 The step 3 game
 ---------------
-Before the outcome of a choice is shown, the student takes one quick shot
-(basketball), kick (soccer) or throw (football): tap the picture or the
-big button. Every try scores, whatever the choice was, so there is no
-penalty for a less helpful choice; stopping the moving dot in the middle
-only changes the cheer. Then the outcome appears with a small reward
-strip: how many they have made, five dots toward a trophy, and a streak
-for practicing on back-to-back days. The game plays once per practice:
-"Try a different choice" shows the new outcome straight away. Students can
-change the sport or skip the game, and people who ask their device for
-less motion get the result without the animation. Turn it off with
-sportsGame: false (see Switches).
+Before the outcome of a choice is shown, the student plays one quick,
+first-person swipe: the ball is in front of them and the hoop (basketball),
+the goal (soccer) or the goalposts (football) are ahead. They swipe up on
+the picture and the ball goes where the swipe points. A tap on the picture,
+or the "Or tap here" button, also takes the shot, and a mouse works too.
+Every swipe scores, whatever the choice was, so there is no penalty for a
+less helpful choice. Where it goes only changes the cheer: a straight swipe
+is "Swish!" or "Right down the middle!", a high corner in soccer is "Top
+corner!", and a wide one goes in off the glass, the post or the upright.
+Then the outcome appears with a small reward strip: how many they have
+made, five dots toward a trophy, a "Perfect" mark, and a streak for
+practicing on back-to-back days. The student's own page shows a trophy
+case with the same numbers. The game plays once per practice: "Try a
+different choice" shows the new outcome straight away. Students can change
+the sport, turn the game's sounds off (remembered on that device), or skip
+the game, and people who ask their device for less motion get the result
+without the animation. Turn it off with sportsGame: false (see Switches).
 
 Time taken
 ----------
@@ -257,8 +263,8 @@ opening a scenario needs a plan.
   paidMember: true unlocks everything for everyone, for a copy opened on
   your own computer.
 
-sportsGame (on): the quick sports action on step 3 (see "The step 3 game").
-  On   One shot, kick or throw reveals the outcome, once per practice.
+sportsGame (on): the quick swipe game on step 3 (see "The step 3 game").
+  On   One swipe (a shot, kick or throw) reveals the outcome, once per practice.
   Off  The outcome is shown straight away.
 
 bibleVersion (empty = automatic): which Bible the scripture links open.
