@@ -1357,3 +1357,42 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 @keyframes sgChev { 0%, 100% { opacity: 0; } 40% { opacity: .95; } }
 @media (max-width: 560px) { .sg-go { width: auto; } .sg-cheer { font-size: 32px; } .sg-cheer.is-long { font-size: 24px; } }
 @media (prefers-reduced-motion: reduce) { .sg-chev { animation: none; opacity: .7; } }
+
+/* a preview's own way past the reflection, so "Finish" stays locked like the real thing */
+.preview-skip { margin: 10px 0 0; padding: 10px 14px; border-radius: 14px; border: 1px dashed var(--line-2); background: rgba(var(--veil), .04); font-size: 14.5px; color: var(--muted); text-align: center; }
+.preview-skip .linklike { font-weight: 700; }
+
+/* "Add a student" shown locked when a plan is needed */
+.add-locked h2, .add-locked h3 { display: flex; align-items: center; gap: 8px; }
+.add-locked h2 svg, .add-locked h3 svg { flex: none; color: var(--violet-ink); }
+.add-locked .hint { margin-bottom: 12px; }
+
+/* ───────── the step 3 game: every way in, targets, hot streak, balls to unlock ───────── */
+.sg-stage:focus { outline: none; }
+.sg-stage:focus-visible { outline: 3px solid var(--violet-bright); outline-offset: 3px; }
+.sg-target { transform-box: fill-box; transform-origin: center; animation: sgTarget 1.5s ease-in-out infinite; }
+.sg.is-flying .sg-target { animation: none; }
+.sg-board-h { font: 800 17px/1 var(--display); fill: #ffb86b; }
+.sg-hot.is-up { animation: sgHot .6s cubic-bezier(.2, 1.8, .4, 1) both; transform-box: fill-box; transform-origin: center; }
+.sg.is-perfect .sg-stage::after { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 50% 35%, rgba(255, 226, 122, .55), rgba(255, 226, 122, 0) 60%); pointer-events: none; animation: sgFlashBig .7s ease-out both; }
+/* nobody has shot yet: the button underneath steps forward */
+.sg.is-nudge .sg-go { background: linear-gradient(120deg, var(--violet), #5b6cf0); color: #fff; border-color: transparent; animation: sgNudge 1.1s ease-in-out infinite; }
+.sg.is-nudge .sg-go b { color: #fff; }
+/* the trophy case, with the balls to choose from */
+.sg-case { display: block; }
+.sg-case-top { display: flex; align-items: center; gap: 14px; }
+.sg-skins { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.sg-skin { position: relative; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 16px; border: 1px solid var(--line-2); background: rgba(var(--veil), .05); cursor: pointer; transition: transform .15s, border-color .15s, background .15s; }
+.sg-skin .sg-ico { width: 32px; height: 32px; }
+.sg-skin:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--violet-bright); }
+.sg-skin.is-on { background: rgba(140, 115, 255, .24); border-color: var(--violet-bright); box-shadow: 0 0 0 2px rgba(140, 115, 255, .35); }
+.sg-skin.is-locked { cursor: default; }
+.sg-skin.is-locked .sg-ico { opacity: .32; filter: grayscale(.6); }
+.sg-skin-need { position: absolute; right: -4px; bottom: -4px; display: inline-flex; align-items: center; gap: 1px; padding: 2px 5px; border-radius: 99px; font: 800 11px/1 var(--font); background: #1c2242; color: #ffc23d; border: 1px solid rgba(255, 194, 61, .5); }
+.sg-skin-need .sg-trophy { width: 11px; height: 11px; }
+@keyframes sgTarget { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.12); opacity: .82; } }
+@keyframes sgHot { 0% { transform: scale(.3); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes sgFlashBig { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes sgNudge { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+@media (max-width: 560px) { .sg-skin { width: 46px; height: 46px; } }
+@media (prefers-reduced-motion: reduce) { .sg-target, .sg-hot.is-up, .sg.is-nudge .sg-go, .sg.is-perfect .sg-stage::after { animation: none; } .sg.is-perfect .sg-stage::after { display: none; } }

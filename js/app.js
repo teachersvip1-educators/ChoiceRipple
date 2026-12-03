@@ -358,6 +358,13 @@
   }
   /* requirePlan is on and this account has no plan (or trial): adding students, assigning Labs and progress reports wait for one */
   function planLock() { return PLAN_REQ && MODE === 'adult' && !(WHO && WHO.paid); }
+  /* when a plan is needed, "Add a student" stays where people look for it, locked, with the way to unlock it */
+  function lockedAdd(cls, h) {
+    var t = billingOf().trialDays || 0, who = state && state.students.length ? 'another student' : 'your first student';
+    return '<section class="' + cls + ' add-locked"><' + h + '>' + ICON.lock + ' Add a student</' + h + '>' +
+      '<p class="hint">' + (t ? 'Start your ' + t + '-day free trial to add ' + who + '. You won’t be charged for ' + t + ' days, and you can cancel before then.' : 'Choose a plan to add ' + who + '.') + '</p>' +
+      (PAY.length ? '<div class="actions"><a class="btn primary" href="#/pricing">' + (t ? 'Start your free trial' : 'See plans') + ' ' + ICON.arrow + '</a></div>' : '<p class="hint">Contact ChoiceLabs to get a plan.</p>') + '</section>';
+  }
   function planPanel(what) {
     var b = billingOf(), t = b.trialDays || 0;
     var head = t ? 'Start your ' + t + '-day free trial' : b.status ? 'Your plan has ended' : 'Choose a plan';
@@ -1281,7 +1288,7 @@
     return '<div class="page play reflect outcome shot">' + playTop(mode, 3) +
       '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1">Ready to find out?</h1></div></div>' +
       '<section class="chose">' + choiceArt(s, c, 'art-mini') + '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p></div></section>' +
-      CRGame.html({ sport: sportNow(), count: mode === 'practice' && st ? (prog(st.id)._game || {}).shots || 0 : 0 }) +
+      CRGame.html((function (g) { return { sport: sportNow(), count: g.shots || 0, hot: g.hot || 0, skin: CRGame.skinFor(g) }; })(mode === 'practice' && st ? prog(st.id)._game || {} : {})) +
       '<p class="shot-other"><button type="button" class="linklike" data-act="shot-skip">Skip the game and show me</button><button type="button" class="linklike" data-act="retry">Try a different choice</button></p>' +
     '</div>';
   }
@@ -1312,6 +1319,10 @@
       var today = dayKey(new Date()), yesterday = dayKey(new Date(Date.now() - DAY));
       g.shots = (g.shots || 0) + 1;
       if (res.perfect) g.perfect = (g.perfect || 0) + 1;
+      /* perfect ones in a row: the ball catches fire while the run lasts */
+      g.hot = res.perfect ? (g.hot || 0) + 1 : 0;
+      if (g.hot > (g.bestHot || 0)) g.bestHot = g.hot;
+      out.hot = g.hot; out.skin = CRGame.skinFor(g);
       g.streak = g.day === today ? (g.streak || 1) : g.day === yesterday ? (g.streak || 0) + 1 : 1;
       g.day = today;
       out.shots = g.shots; out.streak = g.streak;
@@ -1367,10 +1378,11 @@
     return n >= MIN_WORDS ? '<strong>' + n + ' words.</strong> That’s enough.'
       : '<b class="wc-num">' + n + '/' + MIN_WORDS + ' words.</b> ' + (n ? 'Keep going.' : 'Write at least ' + MIN_WORDS + ' words.');
   }
-  function reflectReady() { return play.mode !== 'practice' || (words(play.note) >= MIN_WORDS && !!play.value); }
-  function valueNeed() { return play.value ? ICON.check + ' Chosen' : 'Choose one' + (play.mode === 'practice' ? ' to finish' : ''); }
+  /* the same rule in a practice and in a preview: ten words and one word chosen before "Finish" works.
+     A preview has its own, clearly labelled way past ("Skip the reflection"), so nothing is skipped by accident. */
+  function reflectReady() { return words(play.note) >= MIN_WORDS && !!play.value; }
+  function valueNeed() { return play.value ? ICON.check + ' Chosen' : 'Choose one to finish'; }
   function needText() {
-    if (play.mode !== 'practice') return 'Students write ' + MIN_WORDS + ' words and choose one word before they can finish. In a preview you can skip both.';
     var left = MIN_WORDS - words(play.note), bits = [];
     if (left > 0) bits.push('write ' + left + ' more ' + (left === 1 ? 'word' : 'words'));
     if (!play.value) bits.push('choose one word for what mattered most');
@@ -1404,12 +1416,13 @@
       '<section class="rcard next readbox"><h2' + rd('reflect') + '>' + K.nextLabel + '</h2><p' + rd('reflect') + '>' + said(c.next) + '</p>' +
         '<label class="rform-q" for="reflectText"' + rd('reflect') + '>' + reflectQ(c) + '</label></section>' +
       '<form id="reflectForm" class="rform" novalidate>' +
-        '<p class="hint" id="reflectHint"' + rd('reflect') + '>' + (must ? 'Write at least ' + MIN_WORDS + ' words in your own words. There are no wrong answers.' : 'Students write at least ' + MIN_WORDS + ' words here before they can finish. In a preview you can skip it.') + '</p>' +
+        '<p class="hint" id="reflectHint"' + rd('reflect') + '>' + 'Write at least ' + MIN_WORDS + ' words in your own words. There are no wrong answers.</p>' +
         '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' +
         '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p>' +
         values +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
         '<p id="finishNeed" class="pick-status need-line" role="status" aria-live="polite">' + needText() + '</p>' +
+        (must ? '' : '<p class="preview-skip"><span>You’re previewing, so nothing here is saved.</span> <button type="button" class="linklike" data-act="reflect-skip">Skip the reflection</button></p>') +
         '<div class="retry-row"><button type="button" class="btn ghost block" data-act="step" data-to="3">Back to what could happen</button></div>' +
         '<div class="action-bar two"><button type="button" class="btn ghost" data-act="step" data-to="3">Back</button>' +
           '<button type="submit" class="btn primary big" id="finishBtn"' + (reflectReady() ? '' : ' disabled') + '>Finish scenario ' + ICON.arrow + '</button></div>' +
@@ -1466,9 +1479,9 @@
   }
   function finishReflect(f) {
     var text = f.elements.note.value.replace(/\s+/g, ' ').trim().slice(0, 600);
+    if (words(text) < MIN_WORDS) { f.elements.note.focus(); return; }
+    if (!play.value) { var vb = document.getElementById('valuesBox'); if (vb) vb.scrollIntoView({ block: 'center' }); return; }
     if (play.mode === 'practice') {
-      if (words(text) < MIN_WORDS) { f.elements.note.focus(); return; }
-      if (!play.value) { var vb = document.getElementById('valuesBox'); if (vb) vb.scrollIntoView({ block: 'center' }); return; }
       var st = activeStudent(), r = rec(st.id, play.id);
       if (!r || !r.tries.length) return;
       r.tries[r.tries.length - 1].note = text;
@@ -1523,7 +1536,7 @@
           '<div class="kid-acts">' + (planLock() ? '' : '<a class="btn small primary" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>') +
             '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile ' + ICON.arrow + '</a></div></article>';
       }).join('') + '</div>' +
-      (planLock() ? '' : '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
+      (planLock() ? lockedAdd('panel add', 'h2') : '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
         '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
         '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
         voiceField('newVoice', '') +
@@ -1787,7 +1800,7 @@
         '<strong>Assign</strong> puts a practice in “Up next” for ' + (one ? esc(first(one.name)) + ' only' : 'each student in ' + esc(g.name)) + '. <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, !assignedRows)) +
       '<section class="panel"><div class="block-head"><h2>Students</h2><p>Open a student to see their own profile, choices, and reflections.</p></div>' +
         (sts.length ? '<ul class="roster">' + roster + '</ul>' : '<p class="empty">No students yet. Add one below.</p>') +
-        (L ? '' : '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
+        (L ? lockedAdd('roster-add', 'h3') : '<form class="roster-add" id="rosterForm" data-g="' + g.id + '"><h3>Add a student</h3><div class="add-row">' +
           '<label class="field"><span>Existing profile</span><select name="existing"><option value="">Choose a student…</option>' + others.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + ' · ' + D.level(levelOf(s)).grades + '</option>'; }).join('') + '</select></label>' +
           '<label class="field"><span>Or a new student’s name</span><input name="name" maxlength="40" autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
           '<label class="field"><span>New student’s grade level</span><select name="level">' + levelOptions(sts.length ? levelOf(sts[0]) : 'middle') + '</select></label>' +
@@ -2049,6 +2062,16 @@
         e.preventDefault();
         lockNote = true; go('#/pricing');
         break;
+      case 'ball-skin':
+        /* the trophy case: choose one of the balls earned so far */
+        st = activeStudent();
+        if (!st || !window.CRGame) return;
+        var bg = prog(st.id)._game;
+        if (!bg) return;
+        bg.skin = el.getAttribute('data-skin');
+        save();
+        keepPlace(el, '[data-act="ball-skin"][data-skin="' + bg.skin + '"]', 'none');
+        break;
       case 'shot-skip':
         if (!play || play.step !== 3) return;
         play.shot = { skipped: true }; render(); focusTitle();
@@ -2075,6 +2098,13 @@
         var to = Number(el.getAttribute('data-to')), ta = document.getElementById('reflectText');
         if (ta) play.note = ta.value;
         if (to < play.step || (to === 2 && play.step === 1) || (to === 4 && play.step === 3 && play.sel)) { play.step = to; render(); focusTitle(); }
+        break;
+      case 'reflect-skip':
+        /* only in a preview: go on to the last page without writing a reflection */
+        if (!play || play.mode !== 'preview' || play.step !== 4) return;
+        var rt = document.getElementById('reflectText');
+        play.note = rt ? rt.value.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+        play.step = 5; render(); focusTitle();
         break;
       case 'retry':
         if (!play) return;
