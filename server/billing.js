@@ -21,7 +21,11 @@
    costs nothing. The School Plan has no trial.
 
    Without STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, payments are off and the Pricing page
-   says sign-up opens soon, as before. */
+   says sign-up opens soon, as before.
+
+   The master switch: payments stay off, whatever keys are set, until `payments: true` in
+   js/config.js or the Railway variable PAYMENTS=on. While off, nothing can be bought, no trial
+   is offered, and no account needs a plan (REQUIRE_PLAN is ignored). */
 'use strict';
 
 const PLANS = {
@@ -55,7 +59,16 @@ function stripe() {
 /* for npm test: a pretend Stripe that answers without the internet */
 function useClient(fake) { client = fake; clientKey = 'fake'; }
 
-function on() { return !!(secretKey() && webhookSecret()); }
+/* the payments switch: js/config.js says the default, and PAYMENTS=on or off in Railway overrides it */
+let fileSwitch = false;
+function useConfig(cfg) { fileSwitch = !!(cfg && cfg.payments); }
+function switchedOn() {
+  const v = (process.env.PAYMENTS || '').trim();
+  if (/^(on|true|1)$/i.test(v)) return true;
+  if (/^(off|false|0)$/i.test(v)) return false;
+  return fileSwitch;
+}
+function on() { return switchedOn() && !!(secretKey() && webhookSecret()); }
 function priceOf(plan) { return PLANS[plan] ? (process.env[PLANS[plan].env] || '').trim() : ''; }
 function planOfPrice(price) { return Object.keys(PLANS).filter(p => priceOf(p) && priceOf(p) === price)[0] || null; }
 /* the plans that can be bought right now */
@@ -85,7 +98,7 @@ function summary(row) {
     ending: !!row.billing_cancel_at_end,
     manage: !!row.stripe_customer_id && on(),
     byHand: byHand(row),
-    trialDays: trialOk(row) ? trialDays() : 0
+    trialDays: on() && trialOk(row) ? trialDays() : 0
   };
 }
 
@@ -131,6 +144,7 @@ async function refresh(db, subId) { return saveSubscription(db, await stripe().s
 async function selfCheck(log) {
   log = log || console.log;
   const key = secretKey(), wh = webhookSecret(), bad = [];
+  if (!switchedOn()) { log('Stripe: payments are switched off. Turn them on with payments: true in js/config.js, or PAYMENTS=on in Railway.'); return { ok: false, off: true }; }
   if (!key && !wh) { log('Stripe: payments are off (no STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET).'); return { ok: false, off: true }; }
   if (!key) bad.push('STRIPE_SECRET_KEY is missing.');
   else if (/^pk_/.test(key)) bad.push('STRIPE_SECRET_KEY is the publishable key (pk_…). Use the secret key (sk_test_… or sk_live_…).');
@@ -255,4 +269,4 @@ function routes(app, express, getDb, who, fail) {
   }));
 }
 
-module.exports = { PLANS, trialDays, siteUrl, selfCheck, on, available, isPaid, limitOf, summary, routes, useClient, saveSubscription };
+module.exports = { PLANS, trialDays, siteUrl, selfCheck, on, switchedOn, useConfig, available, isPaid, limitOf, summary, routes, useClient, saveSubscription };

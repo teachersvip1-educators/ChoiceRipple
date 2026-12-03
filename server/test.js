@@ -11,6 +11,7 @@ Object.assign(process.env, {
 });
 delete process.env.FAMILY_TRIAL_DAYS;
 delete process.env.REQUIRE_PLAN;
+delete process.env.PAYMENTS;
 /* email: a pretend Resend that keeps what would have been sent */
 Object.assign(process.env, { RESEND_API_KEY: 're_pretend', EMAIL_FROM: 'ChoiceLabs <hello@example.test>', EMAIL_TO: 'owner@example.test' });
 delete process.env.EMAIL_REPLY_TO;
@@ -76,10 +77,12 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     let r = await anon('GET', '/api/me');
     ok(r.json.db === true && r.json.who === null, 'signed out: /api/me says there is a database and no one is signed in');
     r = await anon('GET', '/');
-    ok(/content\.js/.test(r.text) && !/levels-1\.js/.test(r.text), 'index.html loads the scenarios from the database');
+    ok(/content\.js/.test(r.text) && !/levels-1\.js/.test(r.text) && !/js\/packs\//.test(r.text) && /js\/topics-more\.js/.test(r.text), 'index.html loads the scenarios from the database, not from the content files');
     ok(/href="css\/styles\.css\?v=[0-9a-f]{10}"/.test(r.text) && /src="js\/app\.js\?v=[0-9a-f]{10}"/.test(r.text) && /src="img\/logo-header-dark\.png\?v=/.test(r.text) && /src="content\.js"/.test(r.text),
       'stylesheets, scripts and images carry a version, so a deploy never mixes old and new files');
     r = await anon('GET', '/content.js');
+    /* what the content files hold: the first 48, plus every pack in js/packs */
+    const inFiles = require('./content').readFiles(), total = inFiles.length, faithN = inFiles.filter(x => x.data.verse).length;
     let n = 0, lv = 0;
     const faith = { high: 0, adult: 0, verse: 0 };
     require('vm').runInNewContext(r.text, { CRData: { load: (list, w) => {
@@ -89,9 +92,18 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
         if (ok3('high')) faith.high++; if (ok3('adult')) faith.adult++; if (sc.verse && sc.verse.ref && /^[1-3]?[A-Z]{2,3}\.\d+\.\d+(-\d+)?$/.test(sc.verse.usfm)) faith.verse++;
       });
     } } });
-    ok(n === 48 && lv === 48, 'content.js has all 48 scenarios, each with K-2 and Grades 3-5 wording (' + n + ', ' + lv + ')');
-    ok(faith.high === 16 && faith.adult === 16 && faith.verse === 16, 'the 16 faith-based scenarios also have High school and Adult wording, and a scripture (' + JSON.stringify(faith) + ')');
-    ok((await getDb().q('select count(*)::int as n from scenarios where active'))[0].n === 48, 'the scenarios table has 48 rows');
+    ok(total >= 48 && n === total && lv === total, 'content.js has all ' + total + ' scenarios, each with K-2 and Grades 3-5 wording (' + n + ', ' + lv + ')');
+    ok(faithN >= 16 && faith.high === faithN && faith.adult === faithN && faith.verse === faithN, 'the ' + faithN + ' faith-based scenarios also have High school and Adult wording, and a scripture (' + JSON.stringify(faith) + ')');
+    ok((await getDb().q('select count(*)::int as n from scenarios where active'))[0].n === total, 'the scenarios table has ' + total + ' rows');
+    {
+      const http = require('http');
+      const raw = (headers) => new Promise((res, rej) => http.get(BASE + '/content.js', { headers }, x => { const b = []; x.on('data', d => b.push(d)); x.on('end', () => res({ status: x.statusCode, headers: x.headers, size: Buffer.concat(b).length })); }).on('error', rej));
+      const plain = await raw({}), zip = await raw({ 'accept-encoding': 'gzip' }), again = await raw({ 'accept-encoding': 'gzip', 'if-none-match': zip.headers.etag });
+      ok(zip.headers['content-encoding'] === 'gzip' && zip.size < plain.size / 2 && !plain.headers['content-encoding'], 'content.js goes out compressed to browsers that ask (' + plain.size + ' → ' + zip.size + ' bytes)');
+      ok(!!zip.headers.etag && again.status === 304 && again.size === 0, 'a browser that already has the scenarios is not sent them again');
+      const js = await new Promise((res, rej) => http.get(BASE + '/js/app.js', { headers: { 'accept-encoding': 'br, gzip' } }, x => { x.resume(); x.on('end', () => res(x.headers)); }).on('error', rej));
+      ok(js['content-encoding'] === 'br' && /javascript/.test(js['content-type'] || ''), 'scripts go out compressed');
+    }
     r = await anon('GET', '/server/index.js');
     ok(r.status === 404, 'server code is not served');
     r = await anon('POST', '/api/login', { email: 'a@b.co', password: 'x' }, { 'X-ChoiceLab': '' });
@@ -170,6 +182,16 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
 
     /* ───── payments ───── */
     const payer = client(), school = client();
+    /* the payments switch is off until Stripe is ready, whatever keys are set */
+    r = await anon('GET', '/api/me');
+    ok(r.json.pay.length === 0 && r.json.trialDays === 0, 'payments switched off: nothing can be bought and no trial is offered, even with Stripe keys set');
+    process.env.REQUIRE_PLAN = 'on';
+    r = await other('GET', '/api/me');
+    ok(r.json.planRequired === false && r.json.who.billing.trialDays === 0 && r.json.who.billing.manage === false, 'payments switched off: no plan is needed, even with REQUIRE_PLAN=on');
+    r = await other('POST', '/api/billing/checkout', { plan: 'family-monthly' });
+    ok(r.status === 503, 'payments switched off: checkout is refused');
+    delete process.env.REQUIRE_PLAN;
+    process.env.PAYMENTS = 'on';
     r = await anon('GET', '/api/me');
     ok(r.json.pay.length === 4 && r.json.trialDays === 7, 'signed out: the four plans can be bought and the Family Plan has a 7-day trial');
     r = await anon('POST', '/api/billing/checkout', { plan: 'family-monthly' });

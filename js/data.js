@@ -9,7 +9,7 @@
 
   /* Two sections, twelve topics, four scenarios in each topic. */
   var GROUPS = [
-    { id: 'everyday', name: 'Everyday Life', blurb: 'School, friends, feelings and staying safe.' },
+    { id: 'everyday', name: 'Everyday Life', blurb: 'School, home, friends, feelings and staying safe.' },
     { id: 'faith', name: 'Faith and Spiritual Growth', tab: 'Faith-based', blurb: 'Faith-based practice that families, churches and schools can choose to assign.' }
   ];
   var TOPICS = [
@@ -783,9 +783,9 @@
   });
 
   var KIND = {
-    strong: { tag: 'Helps', heading: 'That choice helps.', nextLabel: 'Your next step' },
-    mixed: { tag: 'Partly helps', heading: 'A fair start. Let’s build on it.', nextLabel: 'To make it stronger' },
-    risky: { tag: 'Makes it harder', heading: 'Let’s look at that choice.', nextLabel: 'A better option' }
+    strong: { tag: 'Helps', you: 'You helped', heading: 'That choice helps.', nextLabel: 'Your next step' },
+    mixed: { tag: 'Partly helps', you: 'You partly helped', heading: 'A fair start. Let’s build on it.', nextLabel: 'To make it stronger' },
+    risky: { tag: 'Makes it harder', you: 'You made it harder', heading: 'Let’s look at that choice.', nextLabel: 'A better option' }
   };
 
   var VALUES = ['Staying safe', 'Being fair', 'Kindness', 'Courage', 'Honesty', 'Staying calm', 'Fitting in'];
@@ -817,8 +817,22 @@
   }
 
   global.CRData = {
-    groups: GROUPS, topics: TOPICS, kind: KIND, values: VALUES, levels: LEVELS,
+    groups: GROUPS, allTopics: TOPICS, kind: KIND, values: VALUES, levels: LEVELS,
     add: function (list) { list.forEach(function (x) { SCENARIOS.push(x); }); cache = {}; },
+    /* more topics (js/topics-more.js) */
+    addTopics: function (list) { list.forEach(function (t) { if (!TOPICS.some(function (x) { return x.id === t.id; })) TOPICS.push(t); }); },
+    /* a pack (js/packs/*.js): one topic's scenarios, each carrying its own `levels` wording */
+    pack: function (p) {
+      var w = {};
+      (p.scenarios || []).forEach(function (s) {
+        var x = Object.assign({}, s);
+        if (x.levels) { w[x.id] = x.levels; delete x.levels; }
+        if (!x.topic) x.topic = p.topic;
+        SCENARIOS.push(x);
+      });
+      global.CRData.addLevels(w);
+      cache = {};
+    },
     /* each levels file adds its levels to what the earlier files gave */
     addLevels: function (o) { Object.keys(o).forEach(function (id) { WORDING[id] = Object.assign(WORDING[id] || {}, o[id]); }); cache = {}; },
     /* does this scenario have its own wording at this level? (High school and Adult: the faith-based ones) */
@@ -834,4 +848,14 @@
     scenario: function (id) { return listFor(levelNow).filter(function (s) { return s.id === id; })[0]; }
   };
   Object.defineProperty(global.CRData, 'scenarios', { get: function () { return listFor(levelNow); } });
+  /* `topics` lists the topics that have scenarios (a topic whose pack is not loaded stays out of the way) */
+  Object.defineProperty(global.CRData, 'topics', { get: function () {
+    if (!cache.topics || cache.topicsN !== SCENARIOS.length) {
+      var has = {};
+      SCENARIOS.forEach(function (s) { has[s.topic] = 1; });
+      cache.topics = TOPICS.filter(function (t) { return has[t.id]; });
+      cache.topicsN = SCENARIOS.length;
+    }
+    return cache.topics;
+  } });
 })(window);

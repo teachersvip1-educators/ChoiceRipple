@@ -459,7 +459,7 @@
   function effectArt(s, c, cls) { return '<span class="art ' + (cls || '') + '">' + A.effectPic(s, c, lookNow, 'Picture of what could happen after this choice') + '</span>'; }
   function chip(topicId) { var t = D.topic(topicId); return '<span class="chip" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '">' + esc(t.short || t.name) + '</span>'; }
   function avatar(st, cls) { return '<span class="avatar ' + (cls || '') + '">' + A.avatar(st.look, '') + '</span>'; }
-  function tone(kind) { return '<span class="tone tone-' + kind + '">' + D.kind[kind].tag + '</span>'; }
+  function tone(kind, you) { return '<span class="tone tone-' + kind + '">' + (you ? D.kind[kind].you : D.kind[kind].tag) + '</span>'; }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
   /* how long a practice took, for the adult's review pages */
   function fmtDur(secs) {
@@ -495,6 +495,41 @@
   /* Courage Credits: the same amount for every finished practice, whatever the choice was */
   var CREDIT = 20;
   function credits(sid) { return doneList(sid).length * CREDIT; }
+  /* milestones: credits add up to badges (3, 7, 12, 20, 30 and 48 finished practices) */
+  var MILESTONES = [[60, 'Brave Starter'], [140, 'Steady Thinker'], [240, 'Kind Helper'], [400, 'Courage Builder'], [600, 'Wise Chooser'], [960, 'ChoiceLabs Champion']];
+  var BADGE = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.500l2.900 6 6.600.9-4.800 4.600 1.200 6.500L12 17.400l-5.900 3.100 1.200-6.500L2.500 9.400l6.600-.9z" fill="currentColor"/></svg>';
+  function milestone(total) {
+    var got = MILESTONES.filter(function (m) { return total >= m[0]; }), next = MILESTONES[got.length] || null, prev = got.length ? got[got.length - 1] : null, from = prev ? prev[0] : 0;
+    return { got: got, badge: prev ? prev[1] : '', at: from, next: next, left: next ? next[0] - total : 0, pct: next ? Math.round((total - from) / (next[0] - from) * 100) : 100 };
+  }
+  function milesCard(total) {
+    var m = milestone(total);
+    return '<section class="miles" aria-label="Courage Credits and badges"><span class="miles-badge' + (m.badge ? ' is-on' : '') + '" aria-hidden="true">' + BADGE + '</span>' +
+      '<div class="miles-main"><p class="miles-top"><span><strong>' + total + '</strong> Courage Credits</span>' + (m.badge ? '<span class="miles-name">' + m.badge + '</span>' : '') + '</p>' +
+      '<div class="miles-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + m.pct + '" aria-label="Progress to your next badge"><i style="width:' + Math.max(3, m.pct) + '%"></i></div>' +
+      '<p class="miles-next">' + (m.next ? '<b>' + m.left + ' more</b> to earn the <b>' + m.next[1] + '</b> badge. Each finished practice is ' + CREDIT + '.' : 'You’ve earned every badge. Amazing work!') + '</p>' +
+      '<ul class="miles-list" aria-label="Badges">' + MILESTONES.map(function (x) {
+        var on = total >= x[0];
+        return '<li class="' + (on ? 'is-on' : '') + '">' + (on ? ICON.check : '') + x[1] + '<small>' + x[0] + '</small><span class="sr">' + (on ? ' earned' : ' not earned yet') + '</span></li>';
+      }).join('') + '</ul></div></section>';
+  }
+  /* a short happy sound when a scenario is finished (made in the browser; the game's mute button turns it off too) */
+  var doneCtx = null;
+  function doneSound() {
+    try { if (localStorage.getItem('choiceLab.gameSound') === 'off') return; } catch (e) { /* no storage */ }
+    try {
+      var C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      var a = doneCtx || (doneCtx = new C());
+      if (a.state === 'suspended') a.resume();
+      [[523.25, 0], [659.25, 0.1], [783.99, 0.2], [1046.5, 0.32], [1318.5, 0.46], [1568, 0.46]].forEach(function (n, i) {
+        var o = a.createOscillator(), g = a.createGain(), t = a.currentTime + n[1], d = i > 2 ? 0.7 : 0.26;
+        o.type = 'triangle'; o.frequency.setValueAtTime(n[0], t);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(i > 3 ? 0.07 : 0.14, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+        o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
+      });
+    } catch (e) { /* sound is a bonus */ }
+  }
   /* the first line of the paragraph on the complete page. It has to be honest about the choice:
      a choice that helps is praised; one that partly helps or makes things harder is named as that,
      and the paragraph then gives the better step (the choice's own `next`) before its closing line. */
@@ -819,6 +854,8 @@
   var play = null;           // { id, mode, step 1-5, sel, note, first }
   var sessionDone = [];      // scenario ids finished since the app opened
   var libGroup = 'all', assignGroup = 'everyday';
+  /* with dozens of topics, each one opens on its own, and its rows are drawn when it is opened */
+  var libOpen = {}, assignOpen = {}, assignBtns = null, libFind = '';
   var assignWho = {};        // on a class page: who the assign list is for ('all' or one student's id)
   var lastPage = '#/';       // last page that was not a practice or a preview
   var lastRole = 'home';     // which tab stays lit while an adult previews or browses the library
@@ -942,7 +979,7 @@
     var f = D.scenario(D.featured[0]);
     return '<div class="page">' +
       '<section class="hero">' +
-        '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For students and the adults who support them</p>' +
+        '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For elementary &amp; middle school students, and the adults who support them</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="actions"><a class="btn primary" href="#/student">I’m a student</a><a class="btn ghost" href="#/parent">I’m a parent</a><a class="btn ghost" href="#/teacher">I’m a teacher</a>' +
@@ -970,7 +1007,7 @@
         '<p>Students see only the practices assigned to them, plus any optional ones a parent or teacher makes available. Parents and teachers can browse everything.</p>' +
         D.groups.map(function (g) {
           var ts = D.topics.filter(function (t) { return t.group === g.id; });
-          return '<p class="libcta-g"><strong>' + esc(g.name) + '</strong> · ' + D.scenarios.filter(function (s) { return D.topic(s.topic).group === g.id; }).length + ' scenarios</p><div class="row-tags">' + ts.map(function (t) { return chip(t.id); }).join('') + '</div>';
+          return '<p class="libcta-g"><strong>' + esc(g.name) + '</strong> · ' + D.scenarios.filter(function (s) { return D.topic(s.topic).group === g.id; }).length + ' scenarios</p><div class="row-tags">' + ts.slice(0, 8).map(function (t) { return chip(t.id); }).join('') + (ts.length > 8 ? '<span class="more-tag">and ' + (ts.length - 8) + ' more topics</span>' : '') + '</div>';
         }).join('') + '</div>' +
         '<a class="btn ghost" href="#/library">Browse the full library ' + ICON.arrow + '</a></section>' +
     '</div>';
@@ -1009,26 +1046,53 @@
           ' To assign one, open a student’s profile or a class and use “Assign practice.”</p></section>' +
       groupTabs('lib-group', libGroup, true) +
       '<p class="pick-type lvl-label">Grade level to preview</p>' + levelTabs('lib-level', previewLevel) + levelNote(previewLevel) +
+      '<div class="lib-find"><label for="libFind">Find a scenario</label><input id="libFind" type="search" autocomplete="off" enterkeyhint="search" placeholder="Try “homework”, “sister” or “sorry”" value="' + esc(libFind) + '"></div>' +
+      '<div id="libFound">' + libFound() + '</div>' +
+      '<p class="pick-type lib-count">' + topics.length + ' topics' + (topics.length > 12 ? '. Open one to see its scenarios.' : '') + '</p>' +
       topics.map(function (t) {
-        return '<section class="block lib-topic"><div class="block-head"><h2>' + esc(t.name) + '</h2><p>' + esc(D.group(t.group).name) + '</p></div><div class="rows">' +
-          D.scenarios.filter(function (s) { return s.topic === t.id; }).map(function (s) {
-            var open = canPreview(s.id);
-            return '<article class="row' + (open ? '' : ' is-locked') + '"' + (open ? '' : ' data-act="locked"') + '>' + art(s.id, 'art-thumb') + '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + ICON.pin + esc(s.place) + '</p>' + verseLink(s) + '</div>' +
-              (open ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>'
-                : '<a class="btn small primary lockbtn" data-act="locked" href="#/pricing">' + ICON.lock + ' Unlock</a>') + '</article>';
-          }).join('') + '</div></section>';
+        var open = libOpen[t.id] == null ? topics.length <= 12 : libOpen[t.id];   /* a small library starts open */
+        return '<details class="topic-fold lib-topic" data-lib="' + t.id + '"' + (open ? ' open' : '') + '><summary><span class="tf-dot" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '"></span>' +
+          '<span class="tf-name"><strong>' + esc(t.name) + '</strong><span>' + esc(D.group(t.group).name) + '</span></span>' + topicCount(t) + '<span class="chev" aria-hidden="true"></span></summary>' +
+          '<div class="rows tf-body">' + (open ? libRows(t) : '') + '</div></details>';
       }).join('') +
     '</div>';
   }
-  /* the assign list used on a student's profile and on a class page: pick a section, then topics */
+  function inTopic(id) { return D.scenarios.filter(function (s) { return s.topic === id; }); }
+  function topicCount(t) { var n = inTopic(t.id).length; return '<span class="tf-n">' + n + (n === 1 ? ' scenario' : ' scenarios') + '</span>'; }
+  function libRow(s) {
+    var open = canPreview(s.id);
+    return '<article class="row' + (open ? '' : ' is-locked') + '"' + (open ? '' : ' data-act="locked"') + '>' + art(s.id, 'art-thumb') + '<div class="row-main">' + chip(s.topic) + '<h3>' + esc(s.title) + '</h3><p class="place">' + ICON.pin + esc(s.place) + '</p>' + verseLink(s) + '</div>' +
+      (open ? '<a class="btn small ghost" href="#/preview/' + s.id + '">Preview</a>'
+        : '<a class="btn small primary lockbtn" data-act="locked" href="#/pricing">' + ICON.lock + ' Unlock</a>') + '</article>';
+  }
+  function libRows(t) { return inTopic(t.id).map(libRow).join(''); }
+  /* the search box on the library page: titles, places, questions and topic names */
+  function libFound() {
+    var q = libFind.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (q.length < 2) return '';
+    var hits = D.scenarios.filter(function (s) {
+      var t = D.topic(s.topic);
+      return (libGroup === 'all' || t.group === libGroup) && (s.title + ' ' + s.place + ' ' + s.ask + ' ' + t.name).toLowerCase().indexOf(q) >= 0;
+    });
+    return '<section class="block lib-found"><div class="block-head"><h2>' + (hits.length ? hits.length + (hits.length === 1 ? ' scenario' : ' scenarios') + ' for' : 'Nothing found for') + ' “' + esc(libFind.trim()) + '”</h2>' +
+      '<p>' + (hits.length > 24 ? 'Showing the first 24. Add a word to narrow it down.' : hits.length ? 'Searching titles, places, questions and topic names.' : 'Try one word, like a place or a feeling.') + '</p></div>' +
+      '<div class="rows">' + hits.slice(0, 24).map(libRow).join('') + '</div></section>';
+  }
+  /* the assign list used on a student's profile and on a class page: pick a section, then topics */  /* the assign list used on a student's profile and on a class page: pick a section, then topics */
   function assignList(rowBtns) {
     var g = D.group(assignGroup) || D.groups[0];
-    return '<p class="pick-type">Type of practice</p>' + groupTabs('assign-group', g.id) + '<p class="hint gblurb"><strong>' + esc(g.name) + '.</strong> ' + esc(g.blurb) + '</p><div class="agroups">' + D.topics.filter(function (t) { return t.group === g.id; }).map(function (t) {
-      var rows = D.scenarios.filter(function (s) { return s.topic === t.id; }).map(function (s) {
-        return '<li class="arow">' + art(s.id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(s.title) + '</strong><span>' + esc(s.ask) + (canPreview(s.id) ? ' <a href="#/preview/' + s.id + '">Preview</a>' : '') + '</span></span>' + rowBtns(s) + '</li>';
-      }).join('');
-      return '<div class="agroup"><h3>' + chip(t.id) + '</h3><ul>' + rows + '</ul></div>';
+    var ts = D.topics.filter(function (t) { return t.group === g.id; });
+    assignBtns = rowBtns;
+    return '<p class="pick-type">Type of practice</p>' + groupTabs('assign-group', g.id) + '<p class="hint gblurb"><strong>' + esc(g.name) + '.</strong> ' + esc(g.blurb) + (ts.length > 8 ? ' ' + ts.length + ' topics: open one to see its scenarios.' : '') + '</p><div class="agroups">' + ts.map(function (t) {
+      var open = assignOpen[t.id] == null ? ts.length <= 8 : assignOpen[t.id];
+      return '<details class="agroup topic-fold" data-atopic="' + t.id + '"' + (open ? ' open' : '') + '><summary>' + chip(t.id) + topicCount(t) + '<span class="chev" aria-hidden="true"></span></summary>' +
+        '<ul class="tf-body">' + (open ? assignRows(t, rowBtns) : '') + '</ul></details>';
     }).join('') + '</div>';
+  }
+  function assignRows(t, rowBtns) {
+    return inTopic(t.id).map(function (s) {
+      return '<li class="arow">' + art(s.id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(s.title) + '</strong><span>' + esc(s.ask) + (canPreview(s.id) ? ' <a href="#/preview/' + s.id + '">Preview</a>' : '') + '</span></span>' + rowBtns(s) + '</li>';
+    }).join('');
   }
   /* a section adults can open when they want the detail; it remembers whether it is open while they stay on the page */
   function fold(key, title, sub, body, def) {
@@ -1126,7 +1190,7 @@
         '<div class="me-main"><p class="eyebrow">' + gradeText(st) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
-      '</section>' + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up +
+      '</section>' + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
@@ -1217,15 +1281,18 @@
       '<div class="scn-meta">' + chip(s.topic) + '<h1 class="scn-title step-title" tabindex="-1"' + rd('scenario') + '>' + esc(s.title) + '</h1><p class="place">' + ICON.pin + esc(s.place) + '</p>' + verseLink(s) + '</div></header>';
   }
   /* 1 · Situation */
+  /* what to do on this page, in big bold words, so nobody has to guess */
+  var DOWN = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v15m0 0l-6.500-6.500M12 19l6.500-6.500" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  function doThis(big, rest) { return '<p class="do-this"><span class="do-ico" aria-hidden="true">' + DOWN + '</span><span><b>' + big + '</b>' + rest + '</span></p>'; }
   function playSituation(s) {
     var mode = play.mode;
     return '<div class="page play">' + playTop(mode, 1) +
       (s.note ? '<p class="banner note"><strong>Heads up:</strong> <span' + rd('scenario') + '>' + esc(s.note) + '</span> <a href="' + (mode === 'practice' ? '#/student' : esc(lastPage)) + '">Skip this one</a></p>' : '') +
       scnHead(s) +
+      doThis('Read the scenario', 'Read it yourself, or tap Listen to hear it. Then tap Next.') +
       '<section class="scn-card readbox" aria-label="The situation"><div class="scn-card-top"><h2>The situation</h2>' + speakBtn('scenario', 'Listen') + '</div>' +
         '<p class="scn-text"' + rd('scenario') + '>' + said(s.text) + '</p></section>' +
       '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
-      '<p class="pick-status">Read or listen first. Then choose what you would do.</p>' +
       '<div class="action-bar"><button type="button" class="btn primary big" data-act="step" data-to="2">Next: your choice ' + ICON.arrow + '</button></div>' +
     '</div>';
   }
@@ -1237,6 +1304,7 @@
       '<form id="choiceForm" class="choose" novalidate>' +
         '<section class="readbox choose-box" aria-label="The question and your choices">' +
         '<div class="ask-row"><h1 class="scn-ask step-title" id="askTitle" tabindex="-1"' + rd('choices') + '>' + esc(s.ask) + '</h1>' + speakBtn('choices', 'Hear the choices') + '</div>' +
+        doThis('Choose below', 'Tap the choice closest to what you would really do.') +
         '<div class="choices" role="radiogroup" aria-labelledby="askTitle">' + s.choices.map(function (c, i) {
           var on = play.sel === c.id;
           return '<label class="choice' + (on ? ' is-selected' : '') + '"><input type="radio" name="choice" value="' + c.id + '"' + (on ? ' checked' : '') + '>' +
@@ -1251,7 +1319,7 @@
       '</form></div>';
   }
   function pickText(s) {
-    if (!play.sel) return 'Pick the choice closest to what you’d really do. You need to choose one to continue.';
+    if (!play.sel) return 'You need to choose one to continue.';
     var i = s.choices.map(function (c) { return c.id; }).indexOf(play.sel);
     return '<strong>Choice ' + 'ABC'[i] + ' selected.</strong> Tap the button to see what could happen.';
   }
@@ -1266,11 +1334,12 @@
   }
   function choseCard(s, c) {
     return '<section class="chose">' + choiceArt(s, c, 'art-mini') +
-      '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p>' + tone(c.kind) + '</div></section>';
+      '<div class="chose-main"><p class="eyebrow">Your choice</p><p class="chose-label">' + esc(c.label) + '</p>' + tone(c.kind, true) + '</div></section>';
   }
-  /* 3 · first, one quick shot, kick or throw (js/game.js). It always scores, whatever the choice was;
-     it is how the outcome is revealed, once per practice. Trying a different choice afterwards shows the
-     new outcome straight away. Each one made counts toward a trophy (five) and a day streak. */
+  /* 3 · first, one quick shot, kick or throw (js/game.js). It has to be aimed, so it can go in or miss;
+     either way the outcome is shown afterwards, whatever the choice was, once per practice. Trying a
+     different choice afterwards shows the new outcome straight away. Each one made counts toward a
+     trophy (five); playing counts toward a day streak, made or missed. */
   var gameNow = null;
   function gameOn() { return CFG.sportsGame !== false && !!window.CRGame; }
   function dayKey(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
@@ -1287,7 +1356,7 @@
     var mode = play.mode, st = activeStudent();
     return '<div class="page play reflect outcome shot">' + playTop(mode, 3) +
       '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1">Ready to find out?</h1></div></div>' +
-      '<section class="chose">' + choiceArt(s, c, 'art-mini') + '<div class="chose-main"><p class="eyebrow">' + esc(s.title) + ' · You chose</p><p class="chose-label">' + esc(c.label) + '</p></div></section>' +
+      '<section class="chose">' + choiceArt(s, c, 'art-mini') + '<div class="chose-main"><p class="eyebrow">Your choice</p><p class="chose-label">' + esc(c.label) + '</p></div></section>' +
       CRGame.html((function (g) { return { sport: sportNow(), count: g.shots || 0, hot: g.hot || 0, skin: CRGame.skinFor(g) }; })(mode === 'practice' && st ? prog(st.id)._game || {} : {})) +
       '<p class="shot-other"><button type="button" class="linklike" data-act="shot-skip">Skip the game and show me</button><button type="button" class="linklike" data-act="retry">Try a different choice</button></p>' +
     '</div>';
@@ -1313,11 +1382,12 @@
   }
   function shotDone(res) {
     if (!play || play.step !== 3 || play.shot) return;
-    var out = { sport: res.sport, cheer: res.cheer, perfect: !!res.perfect, fresh: true }, st = activeStudent();
+    var made = res.made !== false;
+    var out = { sport: res.sport, cheer: res.cheer, perfect: !!res.perfect, made: made, kind: res.kind, fresh: true }, st = activeStudent();
     if (play.mode === 'practice' && st) {
       var p = prog(st.id), g = p._game || (p._game = { shots: 0, streak: 0, day: '' });
       var today = dayKey(new Date()), yesterday = dayKey(new Date(Date.now() - DAY));
-      g.shots = (g.shots || 0) + 1;
+      if (made) g.shots = (g.shots || 0) + 1;
       if (res.perfect) g.perfect = (g.perfect || 0) + 1;
       /* perfect ones in a row: the ball catches fire while the run lasts */
       g.hot = res.perfect ? (g.hot || 0) + 1 : 0;
@@ -1325,7 +1395,7 @@
       out.hot = g.hot; out.skin = CRGame.skinFor(g);
       g.streak = g.day === today ? (g.streak || 1) : g.day === yesterday ? (g.streak || 0) + 1 : 1;
       g.day = today;
-      out.shots = g.shots; out.streak = g.streak;
+      out.shots = g.shots || 0; out.streak = g.streak;
       save();
     } else out.sample = true;
     play.shot = out;
@@ -1335,14 +1405,18 @@
   function playOutcome(s) {
     var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode;
     if (gameOn() && !play.shot) return playShot(s, c);
-    var won = play.shot && play.shot.cheer ? CRGame.reward(play.shot) : '';
+    var fresh = !!(play.shot && play.shot.fresh), won = play.shot && play.shot.cheer ? CRGame.reward(play.shot) : '';
     if (play.shot) play.shot.fresh = false;
-    return '<div class="page play reflect outcome kind-' + c.kind + '">' + playTop(mode, 3) + won +
-      '<div class="reflect-head"><div><p class="eyebrow">What could happen</p><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1"' + rd('outcome') + '>' + lets(esc(K.heading)) + '</h1></div>' + speakBtn('outcome', 'Listen') + '</div>' +
+    /* two labelled cards to read, not buttons: the choice first, then an arrow to what could happen */
+    return '<div class="page play reflect outcome kind-' + c.kind + (fresh ? ' is-fresh' : '') + '">' + playTop(mode, 3) + won +
+      '<div class="reflect-head"><div><h1 class="reflect-title step-title" id="reflectTitle" tabindex="-1"' + rd('outcome') + '>Here’s what could happen</h1>' +
+        '<p class="reflect-sub"' + rd('outcome') + '>One possible outcome of your choice.</p></div>' + speakBtn('outcome', 'Listen') + '</div>' +
       '<section class="cause" aria-label="Your choice and what could happen">' +
-        '<figure class="cause-fig">' + choiceArt(s, c, 'art-cause') + '<figcaption><b>Your choice</b><span' + rd('outcome', 'You chose:') + '>' + esc(c.label) + '</span></figcaption></figure>' +
-        '<span class="cause-arrow" aria-hidden="true">' + ICON.ripple + ICON.arrow + '</span>' +
-        '<figure class="cause-fig effect">' + effectArt(s, c, 'art-cause') + '<figcaption><b>What could happen</b>' + tone(c.kind) + '</figcaption></figure>' +
+        '<div class="cause-fig"><p class="cause-tag">Your choice</p><div class="cause-body">' + choiceArt(s, c, 'art-cause') +
+          '<p class="cause-text"' + rd('outcome', 'You chose:') + '>' + esc(c.label) + '</p></div></div>' +
+        '<span class="cause-arrow" aria-hidden="true">' + ICON.arrow + '</span>' +
+        '<div class="cause-fig effect"><p class="cause-tag">What could happen</p><div class="cause-body">' + effectArt(s, c, 'art-cause') +
+          '<div class="cause-text">' + tone(c.kind, true) + '<p' + rd('outcome') + '>' + lets(esc(K.heading)) + '</p></div></div></div>' +
       '</section>' +
       '<section class="rcard impact readbox"><h2' + rd('outcome') + '>Why that could happen</h2><p' + rd('outcome') + '>' + said(c.impact) + '</p></section>' +
       (s.resource ? '<p class="resource">Learn more with a trusted adult: <a href="' + esc(s.resource.url) + '" target="_blank" rel="noopener">' + esc(s.resource.label) + '</a></p>' : '') +
@@ -1353,27 +1427,10 @@
         '<button type="button" class="btn primary big" data-act="step" data-to="4">Next: reflect ' + ICON.arrow + '</button></div>' +
     '</div>';
   }
-  /* 4 · Reflect: the student writes at least ten words and chooses what mattered most before they can finish */
-  var REFLECT_ASK = {
-    middle: {
-      strong: 'Why did you choose that? What would help you do it when it’s real?',
-      mixed: 'Why did you choose that? What could you add next time to make it stronger?',
-      risky: 'Why did you choose that? What might you do differently next time?'
-    },
-    upper: {
-      strong: 'Why did you pick that? What would help you do it in real life?',
-      mixed: 'Why did you pick that? What could you add next time?',
-      risky: 'Why did you pick that? What could you do instead next time?'
-    },
-    early: {
-      strong: 'Why did you pick that? When could you do it?',
-      mixed: 'Why did you pick that? What else could you do?',
-      risky: 'Why did you pick that? What could you do next time?'
-    }
-  };
+  /* 4 · Reflect: the student chooses what mattered most and writes at least ten words before they can finish.
+     Order on the page: the word buttons, then their own words, then the next step to try. */
   var VALUE_ASK = { middle: 'What mattered most to you in that moment?', upper: 'What mattered most to you?', early: 'What was most important to you?' };
   var STARTER = { middle: 'I chose that because… Next time I could…', upper: 'I picked that because… Next time I could…', early: 'I picked that because… Next time I can…' };
-  function reflectQ(c) { var q = REFLECT_ASK[D.level().id] || REFLECT_ASK.middle; return q[c.kind] || q.mixed; }
   function countText(n) {
     return n >= MIN_WORDS ? '<strong>' + n + ' words.</strong> That’s enough.'
       : '<b class="wc-num">' + n + '/' + MIN_WORDS + ' words.</b> ' + (n ? 'Keep going.' : 'Write at least ' + MIN_WORDS + ' words.');
@@ -1404,22 +1461,23 @@
   }
   function playReflect(s) {
     var c = choiceOf(s, play.sel), K = D.kind[c.kind], mode = play.mode, n = words(play.note), must = mode === 'practice', lv = D.level().id;
-    var values = '<section class="values' + (play.value ? ' is-chosen' : '') + '" id="valuesBox"><div class="values-head"><h2' + rd('reflect') + '>' + (VALUE_ASK[lv] || VALUE_ASK.middle) + '</h2>' +
-      '<span class="must" id="valueNeed">' + valueNeed() + '</span></div>' +
+    var values = '<section class="values' + (play.value ? ' is-chosen' : '') + '" id="valuesBox"><div class="values-head"><h2><span class="num" aria-hidden="true">1</span><span' + rd('reflect') + '>' + (VALUE_ASK[lv] || VALUE_ASK.middle) + '</span></h2>' +
+      '<span class="must" id="valueNeed">' + valueNeed() + '</span></div><p class="values-hint">Choose one that fits how you felt.</p>' +
       '<div class="pills" role="group" aria-label="Choose one">' + D.values.map(function (v, i) {
         var on = play.value === v;
         return '<button type="button" class="pill' + (on ? ' is-on' : '') + '" data-act="value" data-value="' + esc(v) + '" aria-pressed="' + on + '"' + rd('reflect', i ? '' : 'Choose one.') + '>' + esc(v) + '</button>';
       }).join('') + '</div></section>';
     return '<div class="page play reflect think kind-' + c.kind + '">' + playTop(mode, 4) +
+      '<div class="reflect-head"><div><h1 class="reflect-title step-title" tabindex="-1"' + rd('reflect') + '>' + lets('Let’s think about your choice') + '</h1>' +
+        '<p class="reflect-sub"' + rd('reflect') + '>There’s no perfect answer. What mattered to you?</p></div>' + speakBtn('reflect', 'Listen') + '</div>' +
       choseCard(s, c) +
-      '<div class="reflect-head"><div><p class="eyebrow">Reflect</p><h1 class="reflect-title step-title" tabindex="-1">Think it through.</h1></div>' + speakBtn('reflect', 'Listen') + '</div>' +
-      '<section class="rcard next readbox"><h2' + rd('reflect') + '>' + K.nextLabel + '</h2><p' + rd('reflect') + '>' + said(c.next) + '</p>' +
-        '<label class="rform-q" for="reflectText"' + rd('reflect') + '>' + reflectQ(c) + '</label></section>' +
       '<form id="reflectForm" class="rform" novalidate>' +
-        '<p class="hint" id="reflectHint"' + rd('reflect') + '>' + 'Write at least ' + MIN_WORDS + ' words in your own words. There are no wrong answers.</p>' +
-        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' +
-        '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p>' +
         values +
+        '<section class="write"><h2><span class="num" aria-hidden="true">2</span><label for="reflectText"' + rd('reflect') + '>Finish the thought</label></h2>' +
+        '<p class="hint" id="reflectHint"' + rd('reflect') + '>Use your own words. Write at least ' + MIN_WORDS + ' words. There are no wrong answers.</p>' +
+        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' +
+        '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p></section>' +
+        '<section class="rcard next readbox"><h2' + rd('reflect') + '>' + K.nextLabel + '</h2><p' + rd('reflect') + '>' + said(c.next) + '</p></section>' +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
         '<p id="finishNeed" class="pick-status need-line" role="status" aria-live="polite">' + needText() + '</p>' +
         (must ? '' : '<p class="preview-skip"><span>You’re previewing, so nothing here is saved.</span> <button type="button" class="linklike" data-act="reflect-skip">Skip the reflection</button></p>') +
@@ -1442,6 +1500,8 @@
   }
   function playComplete(s) {
     var w = wrapUp(s), c = w.c, mode = play.mode, nx = nextTarget(s);
+    /* a badge the credits from this practice just reached, or how far the next one is */
+    var ms = w.total != null ? milestone(w.total) : null, hit = !!(ms && play.first && ms.badge && w.total - CREDIT < ms.at);
     /* the last picture is a helpful outcome with the student in it: their own choice when it helps, otherwise the stronger step */
     var best = c.kind === 'strong' ? c : s.choices.filter(function (x) { return x.kind === 'strong'; })[0] || c;
     var cap = best === c ? 'What your choice can lead to' : 'Next time you could: ' + esc(best.label);
@@ -1456,7 +1516,9 @@
       '<figure class="cmp-fig"><span class="art art-hero">' + A.effectPic(s, best, lookNow, 'Picture: ' + (best === c ? 'what your choice can lead to' : 'what a stronger step can lead to')) + '</span><figcaption>' + cap + '</figcaption></figure>' +
       '<section class="credit" aria-label="Courage Credits"><span class="sparks" aria-hidden="true">' + ICON.sparks + '</span><span class="sparks r" aria-hidden="true">' + ICON.sparks + '</span>' +
         '<p class="credit-amt"' + rd('complete') + '>' + w.amount + '</p><p class="credit-why"' + rd('complete') + '>' + w.why + '</p>' +
-        (w.total != null ? '<p class="credit-total"' + rd('complete') + '>Your total: ' + w.total + '</p>' : '') + '</section>' +
+        (w.total != null ? '<p class="credit-total"' + rd('complete') + '>Your total: ' + w.total + '</p>' : '') +
+        (hit ? '<p class="credit-badge"><span aria-hidden="true">' + BADGE + '</span><span' + rd('complete') + '>Badge earned: <strong>' + ms.badge + '</strong>!</span></p>'
+          : ms && ms.next ? '<p class="credit-next">' + ms.left + ' more to earn the <b>' + ms.next[1] + '</b> badge.</p>' : '') + '</section>' +
       '<section class="yours">' + ICON.bubble + '<div class="yours-main"><h2' + rd('complete') + '>Your reflection</h2>' +
         (w.note ? '<p class="yours-text"' + rd('complete') + '>' + esc(w.note) + '</p>' : '<p class="yours-text muted">Students see their own written reflection here.</p>') +
         (w.value ? '<p class="yours-value"' + rd('complete') + '>What mattered most to you: <strong>' + esc(w.value) + '</strong></p>' : '') + '</div></section>' +
@@ -1495,6 +1557,7 @@
       save();
     }
     play.note = text; play.step = 5;
+    doneSound();
     render(); focusTitle();
   }
   function viewDone() {
@@ -1601,8 +1664,9 @@
       : '<p class="empty">Choices will show up here after ' + fn + ' finishes a practice.</p>';
     var byTopic = D.topics.map(function (t) {
       var all = D.scenarios.filter(function (s) { return s.topic === t.id; }), d = all.filter(function (s) { return isDone(sid, s.id); }).length;
-      return '<li><span class="tname">' + esc(t.short || t.name) + '</span><span class="tbar" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '"><i style="width:' + (d / all.length * 100) + '%"></i></span><span class="tnum">' + d + '/' + all.length + '</span></li>';
+      return !d || !all.length ? '' : '<li><span class="tname">' + esc(t.short || t.name) + '</span><span class="tbar" style="--chip-bg:' + t.bg + ';--chip-ink:' + t.ink + '"><i style="width:' + (d / all.length * 100) + '%"></i></span><span class="tnum">' + d + '/' + all.length + '</span></li>';
     }).join('');
+    byTopic += '<li class="tmore">' + (topicsTouched ? (D.topics.length - topicsTouched) + ' more topics not started yet.' : 'No topic started yet. There are ' + D.topics.length + ' to choose from.') + '</li>';
     var assign = levelPick([st], esc(first(st.name))) + assignList(studentRowBtns(sid, ctx.role));
     var whoChip = function (id) { var t = who(id); return t ? '<span class="status assigned">' + t + '</span>' : ''; };
     var queued = w.concat(opts), startedN = queued.filter(function (id) { return isStarted(sid, id); }).length;
@@ -2031,7 +2095,11 @@
   }
   document.addEventListener('toggle', function (e) {
     var d = e.target;
-    if (d && d.hasAttribute && d.hasAttribute('data-fold')) folds[d.getAttribute('data-fold')] = d.open;
+    if (!d || !d.hasAttribute) return;
+    if (d.hasAttribute('data-fold')) folds[d.getAttribute('data-fold')] = d.open;
+    var lib = d.getAttribute('data-lib'), at = d.getAttribute('data-atopic'), body = (lib || at) && d.querySelector('.tf-body');
+    if (lib) { libOpen[lib] = d.open; if (d.open && body && !body.firstChild) body.innerHTML = libRows(D.topic(lib)); }
+    if (at) { assignOpen[at] = d.open; if (d.open && body && !body.firstChild && assignBtns) body.innerHTML = assignRows(D.topic(at), assignBtns); }
   }, true);
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act]');
@@ -2280,6 +2348,7 @@
   });
   /* the reflection: count words as the student types, and unlock Finish at ten */
   document.addEventListener('input', function (e) {
+    if (e.target.id === 'libFind') { libFind = e.target.value.slice(0, 60); var lf = document.getElementById('libFound'); if (lf) lf.innerHTML = libFound(); return; }
     if (e.target.id !== 'reflectText' || !play) return;
     play.note = e.target.value;
     paintReflect();
@@ -2405,6 +2474,7 @@
     var extra = ['You made it through another <em>real-life moment.</em>', '+' + CREDIT + ' Courage Credits', 'Earned for practicing a thoughtful next step.',
       CREDIT + ' Courage Credits kept', 'You earned these the first time. Trying it again is practice too.'];
     D.values.forEach(function (v) { extra.push('What mattered most to you: <strong>' + esc(v) + '</strong>'); });
+    MILESTONES.forEach(function (m) { extra.push('Badge earned: <strong>' + m[1] + '</strong>!'); });
     grab(extra.map(function (h) { return '<p data-read="x">' + h + '</p>'; }).join(''));
     play = keep; D.setLevel(lv0);
     return out;

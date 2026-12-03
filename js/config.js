@@ -20,6 +20,15 @@ window.CRConfig = {
   membersOnlyPreviews: true,
   paidMember: false,
 
+  /* Payments (Stripe): the master switch. Off until Stripe is set up and tested.
+     false  Nothing can be bought. The Pricing page shows the plans and says sign-up opens when
+            ChoiceLabs launches. No free trial is offered and no account needs a plan
+            (requirePlan below is ignored), so every account can add students and assign Labs.
+     true   The Family Plan can be bought on the Pricing page, with its free trial, as long as
+            the Stripe variables are set on Railway (see "Payments (Stripe)" in README.txt).
+     On Railway, the variable PAYMENTS=on or off overrides this, without a new deploy. */
+  payments: false,
+
   /* A plan is needed to use the Parent and Teacher views: for when payments are live.
      Only on the real site with accounts (the demo and the no-server version ignore it).
      false  Every account can add students, assign Labs and see progress (how it works today).
@@ -27,7 +36,7 @@ window.CRConfig = {
             progress reports. Without one, those places say "Start your free trial" (or "See
             plans" once the trial is used) and lead to Pricing. Students can still sign in and
             finish what was already assigned. The server enforces it too.
-     Turn it on only once Stripe is set up, or no one can get a plan.
+     It only works while payments (above) is on.
      On Railway, the variable REQUIRE_PLAN=on or off overrides this, without a new deploy.
      Accounts given the "member" plan by hand (npm run admin -- set-plan) always have access. */
   requirePlan: false,

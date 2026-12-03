@@ -10,6 +10,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const express = require('express');
 const DB = require('./db');
 const content = require('./content');
@@ -27,7 +28,7 @@ const ADULT_DAYS = 30, STUDENT_DAYS = 7;
 const PIN_TRIES = 5, LOGIN_TRIES = 10, LOCK_MIN = 15;
 
 let db = null;
-let contentJs = null, contentAt = 0;
+let contentJs = null, contentAt = 0, contentTag = '', contentZip = {};
 
 /* switches in js/config.js that the server follows too. requirePlan: accounts without a paid plan
    (or a free trial) can't add students or assign Labs. A Railway variable REQUIRE_PLAN=on or off
@@ -41,6 +42,8 @@ function readConfig() {
 }
 const FILE_CFG = readConfig();
 function planRequired() {
+  /* while payments are switched off no one can get a plan, so no one is asked for one */
+  if (!billing.switchedOn()) return false;
   const v = process.env.REQUIRE_PLAN || '';
   if (/^(on|true|1)$/i.test(v)) return true;
   if (/^(off|false|0)$/i.test(v)) return false;
@@ -57,6 +60,7 @@ app.use((req, res, next) => {
   next();
 });
 /* payments: Stripe's webhook needs the raw request, so billing's routes go in before express.json */
+billing.useConfig(FILE_CFG);
 billing.routes(app, express, () => db, req => who(req), (res, code, msg) => fail(res, code, msg));
 app.use('/api', express.json({ limit: '3mb' }));
 /* every change goes through fetch with this header, which another site cannot add without our permission */
@@ -424,6 +428,7 @@ function indexHtml(req) {
   if (db) {
     /* with a database, the scenarios come from it rather than from the content files */
     html = html.replace(/\s*<script src="js\/data-faith\.js"><\/script>/, '').replace(/\s*<script src="js\/levels-\d+\.js"><\/script>/g, '')
+      .replace(/\s*<!-- packs -->[\s\S]*?<!-- \/packs -->/, '').replace(/\s*<script src="js\/packs\/[^"]+"><\/script>/g, '')
       .replace('<script src="audio/voices.js"></script>', '<script src="content.js"></script>\n  <script src="audio/voices.js"></script>');
   }
   return versioned(html);
@@ -434,10 +439,60 @@ app.get(['/', '/index.html'], (req, res) => {
 });
 app.get('/content.js', h(async (req, res) => {
   if (!db) return res.status(404).type('js').send('/* no database */');
-  if (!contentJs || Date.now() - contentAt > 60000) { contentJs = await content.script(db); contentAt = Date.now(); }
+  if (!contentJs || Date.now() - contentAt > 60000) {
+    const next = await content.script(db), tag = '"' + require('crypto').createHash('sha1').update(next).digest('hex').slice(0, 20) + '"';
+    if (tag !== contentTag) { contentTag = tag; contentZip = {}; }
+    contentJs = next; contentAt = Date.now();
+  }
+  /* the library is big: it goes out compressed, and a browser that already has this copy is told so */
   res.setHeader('Cache-Control', 'no-cache');
-  res.type('js').send(contentJs);
+  res.setHeader('ETag', contentTag);
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (req.headers['if-none-match'] === contentTag) return res.status(304).end();
+  const kind = encodingFor(req);
+  res.type('js');
+  if (!kind) return res.send(contentJs);
+  if (!contentZip[kind]) contentZip[kind] = squeeze(Buffer.from(contentJs, 'utf8'), kind);
+  res.setHeader('Content-Encoding', kind);
+  res.send(contentZip[kind]);
 }));
+/* scripts and styles go out compressed too; the compressed copy of each file is kept until the file changes */
+function encodingFor(req) {
+  const enc = String(req.headers['accept-encoding'] || '');
+  return /\bbr\b/.test(enc) ? 'br' : /\bgzip\b/.test(enc) ? 'gzip' : '';
+}
+function squeeze(buf, kind) {
+  return kind === 'br' ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }) : zlib.gzipSync(buf, { level: 8 });
+}
+const zipped = {};
+function compressed(dir) {
+  const base = path.join(ROOT, dir) + path.sep;
+  return (req, res, next) => {
+    const kind = encodingFor(req);
+    let rel = '';
+    try { rel = decodeURIComponent(req.path); } catch (e) { return next(); }
+    if (!kind || (req.method !== 'GET' && req.method !== 'HEAD') || !/\.(js|css|json|svg)$/.test(rel) || req.headers.range) return next();
+    const file = path.join(base, rel);
+    if (file.indexOf(base) !== 0) return next();
+    fs.stat(file, (err, st) => {
+      if (err || !st.isFile() || st.size < 1024) return next();
+      const tag = 'W/"' + st.size.toString(16) + '-' + Math.round(st.mtimeMs).toString(16) + '-' + kind + '"', key = file + '|' + kind;
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('ETag', tag);
+      res.setHeader('Cache-Control', 'public, max-age=0');
+      if (req.headers['if-none-match'] === tag) return res.status(304).end();
+      const send = buf => { res.setHeader('Content-Encoding', kind); res.type(path.extname(file)); if (req.method === 'HEAD') { res.setHeader('Content-Length', buf.length); return res.end(); } res.send(buf); };
+      if (zipped[key] && zipped[key].tag === tag) return send(zipped[key].buf);
+      fs.readFile(file, (e2, raw) => {
+        if (e2) return next();
+        zipped[key] = { tag: tag, buf: squeeze(raw, kind) };
+        send(zipped[key].buf);
+      });
+    });
+  };
+}
+app.use('/css', compressed('css'));
+app.use('/js', compressed('js'));
 app.use('/css', express.static(path.join(ROOT, 'css'), { index: false }));
 app.use('/js', express.static(path.join(ROOT, 'js'), { index: false }));
 app.use('/audio', express.static(path.join(ROOT, 'audio'), { index: false, maxAge: '7d' }));

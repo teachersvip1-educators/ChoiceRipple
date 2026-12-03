@@ -116,24 +116,35 @@ The step 3 game
 ---------------
 Before the outcome of a choice is shown, the student plays one quick,
 first-person game: the ball is in front of them and the hoop (basketball),
-the goal (soccer) or the goalposts (football) are ahead. Any of these
-sends the ball:
-  touch      swipe up on the picture (the swipe's direction is where it
-             goes), or tap it
-  mouse      click the picture, or drag the ball up and let go
+the goal (soccer) or the goalposts (football) are ahead.
+The shot has to be aimed, so it can go in or miss. The ball starts a
+little to the left or right of the middle (straight ahead one time in
+five), and it goes where it is sent:
+  touch      swipe from the ball toward the target. The direction of the
+             swipe is where the ball goes; dots show the line while the
+             finger is down; a very short swipe falls short
+  mouse      drag the ball toward the target and let go
   trackpad   a two-finger swipe over the picture
-  keyboard   Enter, Space or the arrow keys while the picture has the focus
-  button     "Or tap here" under the picture
-The wording on screen follows the device ("Swipe up" on a phone, "Click or
-drag the ball up" on a computer), and if nobody has shot after a few
-seconds the button under the picture steps forward.
-Every try scores, whatever the choice was, so there is no penalty for a
-less helpful choice. What changes is the cheer:
-  Perfect  hitting the gold target: a straight shot at the star, or a
-           target ring in a top corner in soccer ("Swish!", "Top corner!",
-           "Right down the middle!")
-  Usual    anywhere else ("Off the glass and in!", "Goal!", "It's good!")
-  Lucky    a wide one that goes in off the rim, the post or the upright
+  tap, click, the "Or tap here" button, Enter or Space
+             an aim mark starts sliding across the target; the second
+             press shoots where the mark is
+  arrow keys move the aim mark by hand, then Enter shoots
+In soccer a goalie slides along the goal line: a shot straight at them is
+saved, so aim to the side, or high into a top corner.
+What can happen:
+  Perfect  hitting the gold target: the star, or a target ring in a top
+           corner in soccer ("Swish!", "Top corner!", "Right down the
+           middle!")
+  Made     near enough ("Off the glass and in!", "Goal!", "It's good!"),
+           or lucky off the rim, the post or the upright
+  Missed   off the rim, wide, short, or saved by the goalie ("So close!")
+A miss costs nothing. The outcome of the choice is always shown
+afterwards, made or missed, and it never depends on which choice was
+picked. Only shots that go in count toward trophies; playing on
+back-to-back days builds the day streak either way.
+How easy it is: the numbers at the top of plan() in js/game.js (for
+basketball, the shot goes in when it is aimed within about a ball and a
+half of the middle of the hoop).
 What makes it a game:
   - the view pushes in behind the ball as it flies, then eases back
   - a hot streak: perfect ones in a row are counted beside the score, and
@@ -144,7 +155,8 @@ What makes it a game:
     balls they can choose
   - a scoreboard, a crowd that jumps, camera flashes, and sounds made in
     the browser (a mute button is remembered on the device)
-After the shot the outcome appears with a reward strip. The game plays
+After the shot the outcome appears with a short line above it ("Nice
+shot!", "You made it!", or "So close! Good try!"). The game plays
 once per practice: "Try a different choice" shows the new outcome straight
 away. Students can change the sport or skip the game, and people who ask
 their device for less motion get the result without the animation. Turn it
@@ -165,21 +177,33 @@ Home     "See how it works" previews a scenario without saving anything.
          Two free previews: one Everyday Life, one Faith-based.
 Student  Pick a profile -> Up next. Each practice has five steps, and a
          student has to finish each one before the next opens:
-           1 Situation          the scenario, its picture, and Listen
-           2 Your choice        three options, each with a picture
-           3 What could happen  the choice beside its likely outcome
-                                (cause and effect), kept apart from...
-           4 Reflect            why they chose it and what they might do
-                                next time, in at least 10 words (the count
-                                is red until there are 10), and one word
-                                for what mattered most ("Choose one to
-                                finish"). Both are needed to finish.
+           1 Situation          "READ THE SCENARIO" in bold, then the
+                                scenario, its picture, and Listen
+           2 Your choice        "CHOOSE BELOW" in bold, then three options,
+                                each with a picture
+           3 What could happen  the quick game first (see "The step 3
+                                game"), then "Here's what could happen /
+                                One possible outcome of your choice." Two
+                                labelled cards to read, not buttons: YOUR
+                                CHOICE, an arrow, then WHAT COULD HAPPEN
+                                ("You helped", "You partly helped" or "You
+                                made it harder"), and "Why that could
+                                happen" under them
+           4 Reflect            "Let's think about your choice", in this
+                                order: 1 one word for what mattered most
+                                ("Choose one to finish"), 2 "Finish the
+                                thought" in at least 10 words (the count is
+                                red until there are 10), then the next step
+                                they could try. Both 1 and 2 are needed to
+                                finish.
            5 Complete           the last page: "Scenario complete (5/5)",
                                 a message for that choice, a picture of a
                                 helpful outcome with the student in it,
                                 20 Courage Credits, their own reflection,
                                 then "Continue to next scenario" or
-                                "Return to assignments"
+                                "Return to assignments". A short happy
+                                sound plays (the game's mute button turns
+                                it off too).
          Read-aloud is on every step, and each word is shaded and
          underlined as it is read.
          On each step, the part to read sits inside an outlined box.
@@ -200,6 +224,16 @@ Student  Pick a profile -> Up next. Each practice has five steps, and a
          each choice, and in what could happen.
          Courage Credits: 20 for each finished practice, the same for every
          choice. They celebrate practice, not perfect answers.
+         Badges: credits build toward six badges, shown with a progress
+         bar on the student's own page ("60 more to earn the Steady
+         Thinker badge"): Brave Starter 60, Steady Thinker 140, Kind
+         Helper 240, Courage Builder 400, Wise Chooser 600, ChoiceLabs
+         Champion 960 (that is 3, 7, 12, 20, 30 and 48 finished
+         practices). The last page says "Badge earned" when one is
+         reached. To change them: MILESTONES in js/app.js.
+         The small labels: students see "You helped", "You partly helped"
+         or "You made it harder"; parents and teachers see "Helps",
+         "Partly helps" or "Makes it harder".
 Parent   "Add a student" asks for a name, a grade level and the read-aloud
          voice that suits the student (with "Hear it").
          Your students -> Open profile. The profile is short: the numbers,
@@ -289,8 +323,20 @@ bibleVersion (empty = automatic): which Bible the scripture links open.
   ''   NIrV for K-5, NIV for the older levels.
   Or 'NIV', 'NIRV', 'KJV', 'NKJV', 'ESV' or 'NLT' for every level.
 
+payments (off by default): the master switch for Stripe.
+  Off  Nothing can be bought. The Pricing page shows the plans and says
+       "Sign-up opens when ChoiceLabs launches." No free trial is offered,
+       and no account needs a plan (requirePlan is ignored), so every
+       account can add students, assign Labs and see progress.
+  On   The Family Plan can be bought on the Pricing page, with its free
+       trial, as long as the Stripe variables are set on Railway.
+  On Railway, the variable PAYMENTS=on or off overrides the file, without
+  a new deploy. The Stripe variables can stay where they are while it is
+  off: they are not used.
+
 requirePlan (off by default): a plan is needed to use the Parent and
-Teacher views. Only on the real site with accounts.
+Teacher views. Only on the real site with accounts, and only while
+payments is on.
   Off  Every account can add students, assign Labs and see progress.
   On   An account needs a paid plan or its free trial to add students,
        assign Labs and see progress reports. "Add a student" stays on the
@@ -433,6 +479,10 @@ What people see:
   members-only previews switch. Turn requirePlan
   on (see Switches) when a plan should be needed after the trial.
 
+Payments are switched off until you turn them on: after the steps below,
+add the Railway variable PAYMENTS=on (or set payments: true in
+js/config.js). See "payments" under Switches.
+
 Setting it up (test mode first, nothing is charged):
 1. Create a Stripe account. Stay in Test mode (the switch at the top).
 2. Product catalog -> + Add product:
@@ -463,6 +513,7 @@ Setting it up (test mode first, nothing is charged):
    STRIPE_TAX=on (Stripe Tax adds sales tax at checkout; set up Stripe Tax
    first), PUBLIC_URL (if Stripe should send people back to a different
    address than the one they came from).
+   Then add PAYMENTS=on to turn payments on.
 6. Try it: on the site, Pricing -> Start 7-day free trial, create an
    account, and on Stripe's page pay with the test card 4242 4242 4242 4242
    (any future date, any CVC). Pricing should then say "You're on a free

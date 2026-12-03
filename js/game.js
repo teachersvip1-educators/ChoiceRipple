@@ -1,13 +1,17 @@
 /* ChoiceLabs — the quick sports game on step 3 ("What could happen").
    First-person: the ball sits in front of you and the hoop, the goal or the goalposts are ahead.
-   Send the ball any way that comes naturally:
-     touch      swipe up on the picture (the direction of the swipe is where it goes), or tap it
-     mouse      click the picture, or drag the ball up and let go
+   The ball starts a little to the left or right, and it goes where it is aimed, so a shot can go in
+   or miss:
+     touch      swipe from the ball toward the target (the swipe's direction is where it goes, and
+                a very short swipe falls short)
+     mouse      drag the ball toward the target and let go
      trackpad   a two-finger swipe over the picture
-     keyboard   Enter, Space or the arrow keys while the picture has the focus
-     button     "Or tap here" under the picture
-   Every try scores: the game is the reveal, not a test, and it never depends on which choice was
-   picked. Hitting the gold target (a straight shot, or a top corner in soccer) is "Perfect".
+     tap, click, the "Or tap here" button, Enter or Space
+                an aim mark starts sliding across the target; the second press shoots where it is
+     arrow keys move the aim mark by hand
+   In soccer a goalie slides along the line: aim away from them. A miss costs nothing: the outcome
+   is always shown afterwards, and it never depends on which choice was picked. Hitting the gold
+   target (the star, or a top corner in soccer) is "Perfect".
 
    What makes it feel like a game: the view pushes in behind the ball as it flies; gold targets to
    aim for; a hot streak for perfect ones in a row (the ball catches fire); new balls that unlock
@@ -22,11 +26,11 @@
   'use strict';
   var NS = 'http://www.w3.org/2000/svg';
   var SPORTS = ['basketball', 'soccer', 'football'];
-  /* cheer: [perfect, the usual one, a lucky bounce] */
+  /* cheer: [perfect, the usual one, a lucky bounce]; miss: what is said when it does not go in */
   var INFO = {
-    basketball: { name: 'Basketball', go: 'Shoot!', verb: 'shoot', tip: 'Hit the gold star for a perfect swish.', alt: 'A basketball in front of you, and a hoop ahead', cheer: ['Swish!', 'Off the glass and in!', 'It rattles in!'] },
-    soccer: { name: 'Soccer', go: 'Kick!', verb: 'kick', tip: 'Hit a target in a top corner for a perfect one.', alt: 'A soccer ball in front of you, and a goal ahead', cheer: ['Top corner!', 'Goal!', 'Off the post and in!'] },
-    football: { name: 'Football', go: 'Throw!', verb: 'throw', tip: 'Hit the gold star for a perfect one.', alt: 'A football in front of you, and the goalposts ahead', cheer: ['Right down the middle!', 'It’s good!', 'Off the upright and in!'] }
+    basketball: { name: 'Basketball', go: 'Shoot!', verb: 'shoot', target: 'hoop', tip: 'Aim at the hoop. Hit the gold star for a perfect swish.', alt: 'A basketball in front of you, and a hoop ahead', cheer: ['Swish!', 'Off the glass and in!', 'It rattles in!'], miss: { wide: 'So close! Off the rim.', far: 'Good try! Just wide.', short: 'So close! Just short.' } },
+    soccer: { name: 'Soccer', go: 'Kick!', verb: 'kick', target: 'goal', tip: 'Aim away from the goalie. A top corner is perfect.', alt: 'A soccer ball in front of you, and a goal with a goalie ahead', cheer: ['Top corner!', 'Goal!', 'Off the post and in!'], miss: { wide: 'So close! Just wide.', saved: 'Saved! So close.' } },
+    football: { name: 'Football', go: 'Throw!', verb: 'throw', target: 'posts', tip: 'Aim between the posts. Hit the gold star for a perfect one.', alt: 'A football in front of you, and the goalposts ahead', cheer: ['Right down the middle!', 'It’s good!', 'Off the upright and in!'], miss: { wide: 'So close! Just wide.', short: 'So close! Just short.' } }
   };
   /* the balls: Classic to start, and one more for each step up in trophies */
   var SKINS = [
@@ -57,8 +61,16 @@
   function easeOut(t) { return 1 - (1 - t) * (1 - t); }
   /* a mouse or trackpad rather than a finger */
   function finePointer() { try { return !!(global.matchMedia && global.matchMedia('(hover: hover) and (pointer: fine)').matches); } catch (e) { return false; } }
-  function leadText(sport) { return (finePointer() ? 'Click or drag the ball up to ' : 'Swipe up to ') + INFO[sport].verb; }
-  function bubbleText() { return finePointer() ? 'Click or drag up!' : 'Swipe up!'; }
+  var PRAISE = ['Perfect shot!', 'Nice shot!', 'You made it!'];
+  function leadText(sport) { return (finePointer() ? 'Drag the ball toward the ' : 'Swipe the ball toward the ') + INFO[sport].target; }
+  function bubbleText(sport) { return (finePointer() ? 'Drag to the ' : 'Swipe to the ') + INFO[sport || 'basketball'].target + '!'; }
+  /* aiming: where a swipe points is where the ball goes. NORM turns picture units off the middle into
+     "aim" (0 = dead centre); DEPTH is how far up the picture the target sits from the ball; SIGHT is the
+     aim mark for people who tap, click or use the keyboard; a swipe weaker than SOFT falls short. */
+  var NORM = { basketball: 85, soccer: 84, football: 49 };
+  var DEPTH = { basketball: 150, soccer: 124, football: 170 };
+  var SIGHT = { basketball: { y: 96, amp: 100, power: 0.75 }, soccer: { y: 122, amp: 112, power: 0.6 }, football: { y: 78, amp: 78, power: 0.75 } };
+  var SOFT = 0.4;
 
   /* ───────── sound: a few short effects made with the Web Audio API (no files) ───────── */
   var AC = null, noiseBuf = null, soundOn = true;
@@ -101,6 +113,7 @@
     },
     board: function () { beep(190, 120, 0.09, 0.3, 'square'); },
     rim: function () { beep(640, 540, 0.13, 0.14, 'triangle'); },
+    miss: function () { beep(330, 196, 0.34, 0.11, 'triangle', 0.05); hiss(0.9, 0.07, 520, 0.5, 0.05, 'lowpass'); },
     score: function (sport, perfect, hot) {
       if (sport === 'basketball') hiss(0.3, 0.22, 3200, 0.7, 0, 'highpass');
       else if (sport === 'soccer') hiss(0.32, 0.2, 900, 0.6, 0, 'lowpass');
@@ -211,6 +224,9 @@
         '<path d="M0 166H400M134 172L60 300M266 172L340 300M134 172H266M172 172L150 204H250L228 172" fill="none" stroke="#fff" stroke-width="2" opacity=".6"/>' +
         '<g id="sgNet"><path d="M108 68L122 82V160L108 170ZM292 68L278 82V160L292 170ZM108 68H292L278 82H122Z" fill="#0b1030" opacity=".32"/><rect x="122" y="82" width="156" height="78" fill="#0b1030" opacity=".22"/>' +
           '<path d="' + net + 'M108 68L122 82M292 68L278 82M108 170L122 160M292 170L278 160M115 75V165M285 75V165" fill="none" stroke="#fff" stroke-width="1" opacity=".42"/></g>' +
+        '<g id="sgKeeper" transform="translate(200 160)"><ellipse cx="0" cy="1" rx="15" ry="3.5" fill="#000" opacity=".25"/><path d="M-6 0V-20M6 0V-20" stroke="#1c2242" stroke-width="6" stroke-linecap="round"/>' +
+          '<rect x="-11" y="-45" width="22" height="27" rx="7" fill="#ffd23f" stroke="#b07a00" stroke-width="1.2"/><path d="M-10-40L-22-56M10-40L22-56" stroke="#ffd23f" stroke-width="6" stroke-linecap="round"/>' +
+          '<circle cx="-23" cy="-58" r="5" fill="#fff"/><circle cx="23" cy="-58" r="5" fill="#fff"/><circle cx="0" cy="-52" r="7.5" fill="#e9b98a"/><path d="M-7.5-54a7.5 7.5 0 0 1 15 0Z" fill="#3a2a1c"/></g>' +
         targetArt(sport);
       front = '<path d="M108 170V68H292V170" fill="none" stroke="#fff" stroke-width="6.500" stroke-linejoin="round" stroke-linecap="round"/><path d="M108 170V68H292V170" fill="none" stroke="#c4caec" stroke-width="1.200" stroke-linejoin="round" opacity=".7"/>';
     } else {
@@ -232,8 +248,9 @@
       back +
       '<ellipse id="sgShadow" cx="' + START.x + '" cy="' + (START.y + R0 + 4) + '" rx="' + (R0 * 0.9) + '" ry="7" fill="#000" opacity=".3"/>' +
       (sport === 'football' ? front : '') +
+      '<g id="sgSight" aria-hidden="true" opacity="0" transform="translate(200 ' + SIGHT[sport].y + ')"><circle r="14" fill="rgba(255,91,91,.22)" stroke="#fff" stroke-width="3"/><path d="M-21 0H-9M9 0H21M0-21V-9M0 9V21" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle r="3.4" fill="#ff5b5b" stroke="#fff" stroke-width="1"/></g>' +
       '<g id="sgAim" aria-hidden="true"></g><g id="sgTrail" aria-hidden="true"></g>' +
-      '<g class="sg-chevs" aria-hidden="true"><path class="sg-chev c1" d="M186 198l14-11 14 11"/><path class="sg-chev c2" d="M186 184l14-11 14 11"/><path class="sg-chev c3" d="M186 170l14-11 14 11"/></g>' +
+      '<g id="sgChevs" class="sg-chevs" aria-hidden="true"><path class="sg-chev c1" d="M186 198l14-11 14 11"/><path class="sg-chev c2" d="M186 184l14-11 14 11"/><path class="sg-chev c3" d="M186 170l14-11 14 11"/></g>' +
       '<g id="sgBall" transform="translate(' + START.x + ' ' + START.y + ') scale(' + (R0 / ART_R[sport]).toFixed(3) + ')' + (sport === 'football' ? ' rotate(-90)' : '') + '">' + ballArt(sport, 'sgBallG', paint.ink) + '</g>' +
       (sport === 'football' ? '' : front) + '<g id="sgFx" aria-hidden="true"></g>' + boardArt(o.count, o.hot) + '</svg>';
   }
@@ -248,9 +265,9 @@
           return '<button type="button" class="sg-sport' + (k === sp ? ' is-on' : '') + '" data-sg-sport="' + k + '" aria-pressed="' + (k === sp) + '" aria-label="' + INFO[k].name + '" title="' + INFO[k].name + '">' + icon(k, skin) + '</button>';
         }).join('') + '</div>' +
         '<button type="button" class="sg-sound" data-sg="sound" aria-pressed="' + soundOn + '" aria-label="Game sounds" title="Game sounds">' + soundIcon(soundOn) + '</button></div></div>' +
-      '<div class="sg-stage" data-sg="stage" tabindex="0" role="button" aria-label="Take your shot. Swipe up, click, or press Enter.">' + scene(sp, { count: o.count, hot: o.hot, skin: skin }) + '<span class="sg-tap" data-sg="bubble" aria-hidden="true">' + bubbleText() + '</span></div>' +
-      '<p class="sg-hint">Every shot scores. <span data-sg="tip">' + I.tip + '</span></p>' +
-      '<div class="sg-actions"><button type="button" class="btn ghost sg-go" data-sg="go"><span data-sg="goicon">' + icon(sp, skin) + '</span><span>Or tap here: <b data-sg="golabel">' + I.go + '</b></span></button></div>' +
+      '<div class="sg-stage" data-sg="stage" tabindex="0" role="button" aria-label="Take your shot. Swipe toward the target, or press Enter to aim and Enter again to shoot. The arrow keys move the aim.">' + scene(sp, { count: o.count, hot: o.hot, skin: skin }) + '<span class="sg-tap" data-sg="bubble" aria-hidden="true">' + bubbleText(sp) + '</span></div>' +
+      '<p class="sg-hint"><strong>Aim first.</strong> <span data-sg="tip">' + I.tip + '</span></p>' +
+      '<div class="sg-actions"><button type="button" class="btn ghost sg-go" data-sg="go"><span data-sg="goicon">' + icon(sp, skin) + '</span><span>Or tap here: <b data-sg="golabel">Aim</b></span></button></div>' +
       '<p class="sg-status" role="status" aria-live="polite"></p>' +
     '</section>';
   }
@@ -265,18 +282,20 @@
   /* the strip above the outcome: what they just did, five dots toward a trophy, perfect ones in a row, and a day streak */
   function reward(o) {
     o = o || {};
-    var shots = o.shots || 0, pips = shots % 5, full = shots > 0 && pips === 0, lit = o.sample ? 3 : full ? 5 : pips, trophies = trophiesOf(shots), bits = '';
+    var missed = o.made === false, praise = PRAISE[o.kind] || (o.perfect ? PRAISE[0] : PRAISE[1]);
+    var shots = o.shots || 0, pips = shots % 5, full = !missed && shots > 0 && pips === 0, lit = o.sample ? 3 : full ? 5 : pips, trophies = trophiesOf(shots), bits = '';
     var won = full && !o.sample ? SKINS.filter(function (s) { return s.need === trophies; })[0] : null;
     if (full && o.fresh) for (var i = 0; i < 14; i++) bits += '<i style="--a:' + (i * 26) + 'deg;--d:' + (38 + (i % 4) * 14) + 'px;--c:' + ['#ffd23f', '#916fff', '#35c7d6', '#ff6b9d', '#7dffb0'][i % 5] + '"></i>';
-    var title = o.sample ? '<strong>' + esc(o.cheer) + '</strong> Students collect one for every scenario.'
+    var title = missed ? '<strong>' + esc(o.cheer) + '</strong> Good try! ' + (o.sample ? 'A miss costs nothing: the outcome still shows.' : 'You still get to see what could happen.')
+      : o.sample ? '<strong>' + praise + '</strong> ' + esc(o.cheer) + ' Students collect one for every shot they make.'
       : full ? '<strong>Trophy earned!</strong> ' + esc(o.cheer) + ' That’s <b>' + shots + '</b> made.'
-      : '<strong>' + esc(o.cheer) + '</strong> That’s <b>' + shots + '</b> made so far.';
+      : '<strong>' + praise + '</strong> ' + esc(o.cheer) + ' That’s <b>' + shots + '</b> made so far.';
     var sub = o.sample ? 'Five make a trophy, trophies unlock new balls, and practicing on back-to-back days builds a streak.'
       : (won ? 'New ball unlocked: <b>' + won.name + '</b>. Pick it on your practice page.' : full ? 'You have ' + trophies + (trophies === 1 ? ' trophy' : ' trophies') : (5 - pips) + ' more for ' + (trophies ? 'your next' : 'a') + ' trophy') +
         (trophies && !full ? '<span class="sg-chip">' + TROPHY + ' × ' + trophies + '</span>' : '') +
         (o.hot > 1 ? '<span class="sg-chip hot">' + FLAME + o.hot + ' perfect in a row</span>' : o.perfect ? '<span class="sg-chip star">' + STAR + 'Perfect</span>' : '') +
         (o.streak > 1 ? '<span class="sg-chip">' + o.streak + '-day streak</span>' : '');
-    return '<section class="sg-reward' + (o.fresh ? ' is-fresh' : '') + (full && !o.sample ? ' is-trophy' : '') + '" aria-label="Your reward">' +
+    return '<section class="sg-reward' + (o.fresh ? ' is-fresh' : '') + (missed ? ' is-miss' : '') + (full && !o.sample ? ' is-trophy' : '') + '" aria-label="' + (missed ? 'Your shot' : 'Your reward') + '">' +
       '<span class="sg-reward-ball" aria-hidden="true">' + (full && !o.sample ? TROPHY : icon(SPORTS.indexOf(o.sport) >= 0 ? o.sport : 'basketball', o.skin)) + (bits ? '<span class="sg-burst">' + bits + '</span>' : '') + '</span>' +
       '<div class="sg-reward-main"><p class="sg-reward-title">' + title + '</p>' +
         '<p class="sg-reward-sub">' + pipsHtml(lit, o.fresh) + '<span>' + sub + '</span></p></div></section>';
@@ -308,11 +327,36 @@
   function arc(p0, p1, s0, s1, h, t) {
     return { x: mix(p0.x, p1.x, t), y: mix(p0.y, p1.y, t) - 4 * h * t * (1 - t), s: mix(s0, s1, easeOut(t)) };
   }
-  function plan(sport, aim, power, from, set) {
-    var kind, legs = [], sign = aim < 0 ? -1 : 1, s0 = from.s || 1;
+  function plan(sport, aim, power, from, set, keeperAt) {
+    var kind, legs = [], sign = aim < 0 ? -1 : 1, s0 = from.s || 1, a = Math.abs(aim), lean = clamp(aim, -1, 1);
     if (sport === 'basketball') {
-      var S = 0.375, rim = { x: 200, y: 96 }, under = { x: 200, y: 142 }, floor = { x: 200 + aim * 10, y: 178 };
-      kind = Math.abs(aim) < 0.24 && power > 0.42 ? 0 : Math.abs(aim) > 0.62 ? 2 : 1;
+      var S = 0.375, rim = { x: 200, y: 96 }, under = { x: 200, y: 142 }, floor = { x: 200 + lean * 10, y: 178 };
+      if (power < SOFT) {
+        /* too soft: it comes down in front of the hoop */
+        var drop = { x: 200 + clamp(aim, -1.4, 1.4) * 36, y: 150 }, land = { x: drop.x, y: 192 };
+        legs.push({ ms: 620, at: function (t) { var p = arc(from, drop, s0, 0.5, 64, t); p.spin = -t * 380; return p; } });
+        legs.push({ ms: 200, at: function (t) { return { x: drop.x, y: mix(drop.y, land.y, easeIn(t)), s: mix(0.5, 0.54, t), spin: -380 - t * 60 }; } });
+        legs.push({ ms: 420, sfx: 'bounce', at: function (t) { return { x: land.x + sign * 8 * t, y: land.y - 22 * Math.sin(t * Math.PI), s: 0.54, spin: -440 - t * 120 }; } });
+        return { kind: 3, miss: 'short', legs: legs, at: { x: drop.x, y: 150 } };
+      }
+      kind = a < 0.2 ? 0 : a < 0.5 ? 1 : a < 0.66 ? 2 : 3;
+      if (kind === 3 && a < 1) {
+        /* off the outside of the rim and away */
+        var out = { x: 200 + sign * 31, y: 100 }, away = { x: 200 + sign * 54, y: 70 }, gone = { x: 200 + sign * 94, y: 184 };
+        legs.push({ ms: 760, at: function (t) { var p = arc(from, out, s0, S, 112, t); p.spin = -t * 520; return p; } });
+        legs.push({ ms: 280, sfx: 'rim', at: function (t) { return { x: mix(out.x, away.x, t), y: mix(out.y, away.y, easeOut(t)), s: S, spin: -520 + t * 300 * sign }; }, fx: function (t) { set.net(1 + Math.sin(t * Math.PI * 4) * (1 - t) * 0.05, 1); } });
+        legs.push({ ms: 400, at: function (t) { return { x: mix(away.x, gone.x, t), y: mix(away.y, gone.y, easeIn(t)), s: mix(S, 0.44, t), spin: -220 + t * 200 * sign }; }, fx: function () { set.net(1, 1); } });
+        legs.push({ ms: 340, sfx: 'bounce', at: function (t) { return { x: gone.x + sign * 10 * t, y: gone.y - 20 * Math.sin(t * Math.PI), s: 0.44, spin: t * 160 * sign }; } });
+        return { kind: 3, miss: 'wide', legs: legs, at: { x: out.x, y: 100 } };
+      }
+      if (kind === 3) {
+        /* nowhere near: it sails past the backboard */
+        var past = { x: 200 + sign * clamp(a * 85, 96, 172), y: 104 }, lands = { x: past.x + sign * 8, y: 184 };
+        legs.push({ ms: 760, at: function (t) { var p = arc(from, past, s0, S, 112, t); p.spin = -t * 520; return p; } });
+        legs.push({ ms: 360, at: function (t) { return { x: mix(past.x, lands.x, t), y: mix(past.y, lands.y, easeIn(t)), s: mix(S, 0.42, t), spin: -520 - t * 80 }; } });
+        legs.push({ ms: 340, sfx: 'bounce', at: function (t) { return { x: lands.x + sign * 8 * t, y: lands.y - 20 * Math.sin(t * Math.PI), s: 0.42, spin: -600 - t * 100 }; } });
+        return { kind: 3, miss: 'far', legs: legs, at: { x: clamp(past.x, 70, 330), y: 108 } };
+      }
       if (kind === 0) legs.push({ ms: 800, at: function (t) { var p = arc(from, rim, s0, S, 120, t); p.spin = -t * 520; return p; } });
       else if (kind === 1) {
         var glass = { x: 200 + aim * 30, y: 74 };
@@ -326,12 +370,19 @@
       }
       legs.push({ ms: 240, sfx: 'score', at: function (t) { return { x: rim.x, y: mix(rim.y, under.y, easeIn(t)), s: S, spin: -300 - t * 80 }; }, fx: function (t) { set.glass(0); set.net(1 + Math.sin(t * Math.PI) * 0.07, 1 + Math.sin(t * Math.PI) * 0.3); } });
       legs.push({ ms: 190, at: function (t) { return { x: mix(under.x, floor.x, t), y: mix(under.y, floor.y, easeIn(t)), s: mix(S, 0.41, t), spin: -380 - t * 60 }; }, fx: function () { set.net(1, 1); } });
-      legs.push({ ms: 360, sfx: 'bounce', at: function (t) { return { x: floor.x + aim * 6 * t, y: floor.y - 26 * Math.sin(t * Math.PI) + 8 * t, s: mix(0.41, 0.46, t), spin: -440 - t * 120 }; } });
+      legs.push({ ms: 360, sfx: 'bounce', at: function (t) { return { x: floor.x + lean * 6 * t, y: floor.y - 26 * Math.sin(t * Math.PI) + 8 * t, s: mix(0.41, 0.46, t), spin: -440 - t * 120 }; } });
       return { kind: kind, legs: legs, at: { x: 200, y: 104 } };
     }
     if (sport === 'soccer') {
-      var G = 0.3, tx = 200 + clamp(aim, -0.93, 0.93) * 82, ty = mix(150, 86, power), rest;
-      kind = Math.abs(aim) > 0.93 ? 2 : (power > 0.55 && Math.abs(aim) > 0.42) ? 0 : 1;
+      var G = 0.3, tx = 200 + clamp(aim, -0.93, 0.93) * 82, ty = mix(150, 86, power), rest, ms1 = mix(700, 560, power);
+      if (a > 1.12) {
+        /* wide of the post */
+        var wx = 200 + sign * clamp(a * 84, 106, 178), wide = { x: wx, y: mix(150, 100, power) }, off = { x: wx + sign * 8, y: 152 };
+        legs.push({ ms: ms1, at: function (t) { var p = arc(from, wide, s0, G, 22 + power * 30, t); p.spin = t * 720 * sign; return p; } });
+        legs.push({ ms: 320, at: function (t) { return { x: mix(wide.x, off.x, t), y: mix(wide.y, off.y, easeIn(t)), s: mix(G, 0.25, t), spin: sign * (720 + t * 120), fade: 1 - t * 0.45 }; } });
+        return { kind: 3, miss: 'wide', legs: legs, at: { x: clamp(wx, 70, 330), y: 122 } };
+      }
+      kind = a > 0.93 ? 2 : (power > 0.55 && a > 0.55) ? 0 : 1;
       if (kind === 2) {
         var post = { x: 200 + sign * 92, y: mix(140, 100, power) }, inn = { x: 200 + sign * 52, y: 152 };
         legs.push({ ms: 640, at: function (t) { var p = arc(from, post, s0, G, 26 + power * 26, t); p.x += Math.sin(t * Math.PI) * sign * 14; p.spin = t * 760 * sign; return p; } });
@@ -339,34 +390,55 @@
         legs.push({ ms: 160, sfx: 'score', at: function () { return { x: inn.x, y: inn.y, s: G * 0.94, spin: sign * 460 }; }, fx: function () { set.net(1, 1, 200, 120); } });
         return { kind: kind, legs: legs, at: { x: 200 + sign * 60, y: 120 } };
       }
-      if (kind === 0) { tx = 200 + sign * 64; ty = 94; }   /* a perfect one lands on the corner target */
+      if (kind === 0) { tx = 200 + sign * 64; ty = 94; }   /* a perfect one lands on the corner target, over the goalie's reach */
+      else {
+        var kx = keeperAt ? keeperAt(ms1) : null;
+        if (kx != null && Math.abs(tx - kx) < 25 && ty > 100) {
+          /* straight at the goalie: saved, and the ball comes back out */
+          var back = { x: tx + (tx < kx ? -28 : 28), y: 190 };
+          legs.push({ ms: ms1, at: function (t) { var p = arc(from, { x: tx, y: ty }, s0, G, 22 + power * 30, t); p.spin = t * 720 * sign; return p; } });
+          legs.push({ ms: 380, sfx: 'board', at: function (t) { return { x: mix(tx, back.x, easeOut(t)), y: mix(ty, back.y, easeIn(t)) - 16 * Math.sin(t * Math.PI), s: mix(G, 0.46, t), spin: 720 - t * 420 }; }, fx: function (t) { set.keeper(-7 * Math.sin(t * Math.PI)); } });
+          legs.push({ ms: 220, sfx: 'bounce', at: function (t) { return { x: back.x, y: back.y - 7 * Math.sin(t * Math.PI), s: 0.46, spin: 300 }; }, fx: function () { set.keeper(0); } });
+          return { kind: 3, miss: 'saved', legs: legs, at: { x: tx, y: ty } };
+        }
+      }
       rest = { x: tx + sign * 3, y: 156 };
-      legs.push({ ms: mix(700, 560, power), at: function (t) { var p = arc(from, { x: tx, y: ty }, s0, G, 22 + power * 30, t); p.x += Math.sin(t * Math.PI) * aim * 16; p.spin = t * 720 * (sign || 1); return p; } });
+      legs.push({ ms: ms1, at: function (t) { var p = arc(from, { x: tx, y: ty }, s0, G, 22 + power * 30, t); p.x += Math.sin(t * Math.PI) * lean * 16; p.spin = t * 720 * (sign || 1); return p; } });
       legs.push({ ms: 340, sfx: 'score', at: function (t) { return { x: mix(tx, rest.x, t), y: mix(ty, rest.y, easeIn(t)), s: G * 0.92, spin: 720 + t * 120 }; },
         fx: function (t) { set.net(1 + Math.sin(t * Math.PI) * 0.05, 1 + Math.sin(t * Math.PI) * 0.06, tx, ty); } });
       legs.push({ ms: 120, at: function () { return { x: rest.x, y: rest.y, s: G * 0.92, spin: 840 }; }, fx: function () { set.net(1, 1, tx, ty); } });
       return { kind: kind, legs: legs, at: { x: tx, y: ty } };
     }
     var F = 0.3, gx, through, far;
-    kind = Math.abs(aim) > 0.9 ? 2 : (Math.abs(aim) < 0.28 && power > 0.42) ? 0 : 1;
-    gx = kind === 0 ? 200 : 200 + clamp(aim, -0.9, 0.9) * 46; through = { x: gx, y: kind === 0 ? 72 : 76 }; far = { x: gx + aim * 10, y: 98 };
+    if (power < SOFT) {
+      /* too soft: it drops before the posts */
+      var fall = { x: 200 + clamp(aim, -1.4, 1.4) * 34, y: 150 };
+      legs.push({ ms: 640, at: function (t) { var p = arc(from, fall, s0, 0.4, 70, t); p.tilt = -90 + lean * 10 + Math.sin(t * 22) * 9; return p; } });
+      legs.push({ ms: 340, sfx: 'bounce', at: function (t) { return { x: fall.x + sign * 10 * t, y: mix(fall.y, 174, easeIn(t)) - 10 * Math.sin(t * Math.PI), s: mix(0.4, 0.36, t), tilt: -90 + t * sign * 150 }; } });
+      return { kind: 3, miss: 'short', legs: legs, at: { x: fall.x, y: 150 } };
+    }
+    kind = a > 1.18 ? 3 : a > 0.9 ? 2 : a < 0.28 ? 0 : 1;
+    gx = kind === 0 ? 200 : kind === 3 ? 200 + sign * clamp(a * 49, 66, 172) : 200 + clamp(aim, -0.9, 0.9) * 46; through = { x: gx, y: kind === 0 ? 72 : 76 }; far = { x: gx + lean * 10, y: 98 };
     var wob = kind === 0 ? 0 : 7;
     if (kind === 2) {
       var up = { x: 200 + sign * 54, y: 70 }, inside = { x: 200 + sign * 30, y: 84 };
-      legs.push({ ms: 760, at: function (t) { var p = arc(from, up, s0, F, 96, t); p.tilt = -90 + aim * 16 + Math.sin(t * 26) * wob; return p; } });
+      legs.push({ ms: 760, at: function (t) { var p = arc(from, up, s0, F, 96, t); p.tilt = -90 + lean * 16 + Math.sin(t * 26) * wob; return p; } });
       legs.push({ ms: 280, sfx: 'rim', at: function (t) { return { x: mix(up.x, inside.x, easeOut(t)), y: mix(up.y, inside.y, t), s: mix(F, 0.24, t), tilt: -90 + t * sign * -200 }; }, fx: function (t) { set.posts(Math.sin(t * Math.PI * 5) * (1 - t) * 1.8); } });
       legs.push({ ms: 300, sfx: 'score', at: function (t) { return { x: inside.x, y: mix(inside.y, 104, t), s: mix(0.24, 0.18, t), tilt: -90 - sign * 200 - t * sign * 160, fade: 1 - easeIn(t) }; }, fx: function () { set.posts(0); } });
       return { kind: kind, legs: legs, at: { x: 200, y: 80 } };
     }
-    legs.push({ ms: 760, at: function (t) { var p = arc(from, through, s0, F, 100, t); p.tilt = -90 + aim * 16 + Math.sin(t * 26) * wob; return p; } });
-    legs.push({ ms: 380, sfx: 'score', at: function (t) { return { x: mix(through.x, far.x, t), y: mix(through.y, far.y, easeIn(t)), s: mix(F, 0.19, t), tilt: -90 + aim * 16 + Math.sin(t * 12) * wob, fade: 1 - easeIn(t) }; } });
-    return { kind: kind, legs: legs, at: { x: gx, y: 78 } };
+    /* through the uprights, or (kind 3) past the outside of one */
+    legs.push({ ms: 760, at: function (t) { var p = arc(from, through, s0, F, 100, t); p.tilt = -90 + lean * 16 + Math.sin(t * 26) * wob; return p; } });
+    legs.push({ ms: 380, sfx: kind === 3 ? '' : 'score', at: function (t) { return { x: mix(through.x, far.x, t), y: mix(through.y, far.y, easeIn(t)), s: mix(F, 0.19, t), tilt: -90 + lean * 16 + Math.sin(t * 12) * wob, fade: 1 - easeIn(t) }; } });
+    return { kind: kind, miss: kind === 3 ? 'wide' : '', legs: legs, at: { x: clamp(gx, 70, 330), y: 78 } };
   }
 
   function mount(root, opts) {
     opts = opts || {};
     var sport = root.getAttribute('data-sport'), count = Number(root.getAttribute('data-count')) || 0, hot = Number(root.getAttribute('data-hot')) || 0, skin = skinOf(root.getAttribute('data-skin')).id;
-    var state = 'ready', raf = 0, timers = [], dead = false, drag = null, ballAt = { x: START.x, y: START.y, s: 1 }, trail = [], wheel = { n: 0, x: 0, t: 0 };
+    var state = 'ready', raf = 0, idle = 0, timers = [], dead = false, drag = null, ballAt = { x: START.x, y: START.y, s: 1 }, trail = [], wheel = { n: 0, x: 0, y: 0, t: 0 };
+    /* where the ball starts (a little left or right, so the shot has to be aimed), the aim mark, and the goalie */
+    var base = { x: START.x, y: START.y }, sight = null, keeper = { stop: null, dy: 0 }, born = Date.now();
     if (SPORTS.indexOf(sport) < 0) sport = 'basketball';
     var stage = root.querySelector('[data-sg="stage"]'), goBtn = root.querySelector('[data-sg="go"]'), status = root.querySelector('.sg-status'), bubble = root.querySelector('[data-sg="bubble"]');
     var reduced = !!(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -396,9 +468,10 @@
       },
       glass: function (dx) { var n = el('sgGlass'); if (n) n.setAttribute('transform', 'translate(' + (dx || 0).toFixed(2) + ' 0)'); },
       posts: function (dx) { var n = el('sgPosts'); if (n) n.setAttribute('transform', 'translate(' + (dx || 0).toFixed(2) + ' 0)'); },
+      keeper: function (dy) { keeper.dy = dy || 0; paintKeeper(); },
       aim: function (pts) {
         var a = el('sgAim'); if (!a) return;
-        a.innerHTML = (pts || []).map(function (p, i) { return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (5 - i * 0.8).toFixed(1) + '" fill="#fff" opacity="' + (0.75 - i * 0.14).toFixed(2) + '"/>'; }).join('');
+        a.innerHTML = (pts || []).map(function (p, i) { return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + (7 - i * 0.9).toFixed(1) + '" fill="#fff" stroke="#1c2242" stroke-width="1.5" opacity="' + (0.98 - i * 0.1).toFixed(2) + '"/>'; }).join('');
       },
       /* the camera: z = how far it has pushed in (1 = the whole picture), toward (cx, cy) */
       cam: function (z, cx, cy) {
@@ -407,6 +480,40 @@
         svg.setAttribute('viewBox', x.toFixed(1) + ' ' + y.toFixed(1) + ' ' + w.toFixed(1) + ' ' + h.toFixed(1));
       }
     };
+    /* the goalie slides along the line by the clock, so where they will be when the ball arrives is known */
+    function keeperX(at) { return reduced ? 200 : 200 + 50 * Math.sin((at - born) / 2400 * Math.PI * 2); }
+    function keeperNow() { return keeper.stop != null ? keeper.stop : keeperX(Date.now()); }
+    function paintKeeper() { var k = el('sgKeeper'); if (k) k.setAttribute('transform', 'translate(' + keeperNow().toFixed(1) + ' ' + (160 + keeper.dy).toFixed(1) + ')'); }
+    /* the aim mark: it slides across the target by itself, or stays where the arrow keys put it */
+    function sightAim() {
+      if (!sight) return 0;
+      if (!sight.auto) return sight.aim;
+      return Math.cos((Date.now() - sight.t0) / (reduced ? 3200 : 1500) * Math.PI * 2) * SIGHT[sport].amp / NORM[sport];
+    }
+    function paintSight() {
+      var g = el('sgSight'); if (!g) return;
+      var on = !!sight && state === 'ready';
+      g.setAttribute('opacity', on ? 1 : 0);
+      if (on) g.setAttribute('transform', 'translate(' + (200 + sightAim() * NORM[sport]).toFixed(1) + ' ' + SIGHT[sport].y + ')');
+    }
+    function tick() {
+      if (!alive()) return;
+      if (state !== 'scored') { paintKeeper(); paintSight(); }
+      idle = global.requestAnimationFrame(tick);
+    }
+    /* put the ball, the arrows that point from it to the target, and the hint bubble where this shot starts */
+    function layout() {
+      set.ball({ x: base.x, y: base.y, s: 1 });
+      var ch = el('sgChevs');
+      if (ch) ch.setAttribute('transform', 'translate(' + (base.x - 200).toFixed(1) + ' 0) rotate(' + (Math.atan2(200 - base.x, DEPTH[sport]) * 180 / Math.PI).toFixed(1) + ' 200 246)');
+      if (bubble) {
+        var left = base.x > 200;
+        bubble.classList.toggle('is-left', left);
+        bubble.style.left = left ? 'auto' : ((base.x + 40) / 4).toFixed(1) + '%';
+        bubble.style.right = left ? ((400 - base.x + 40) / 4).toFixed(1) + '%' : 'auto';
+      }
+      paintKeeper(); paintSight();
+    }
     function paintTrail(p, color) {
       var t = el('sgTrail'); if (!t) return;
       trail.unshift({ x: p.x, y: p.y, s: p.s == null ? 1 : p.s });
@@ -463,10 +570,10 @@
       }
       global.requestAnimationFrame(tick);
     }
-    function cheer(words, gold) {
+    function cheer(words, gold, miss) {
       var fx = el('sgFx'); if (!fx) return;
       var t = document.createElementNS(NS, 'text');
-      t.setAttribute('class', 'sg-cheer' + (gold ? ' is-gold' : '') + (words.length > 16 ? ' is-long' : '')); t.setAttribute('x', 200); t.setAttribute('y', 226); t.setAttribute('text-anchor', 'middle');
+      t.setAttribute('class', 'sg-cheer' + (gold ? ' is-gold' : '') + (miss ? ' is-miss' : '') + (words.length > 16 ? ' is-long' : '')); t.setAttribute('x', 200); t.setAttribute('y', 226); t.setAttribute('text-anchor', 'middle');
       t.textContent = words;
       fx.appendChild(t);
     }
@@ -487,7 +594,9 @@
       if (state === 'scored') return;
       state = 'scored';
       var perfect = kind === 0, words = INFO[sport].cheer[kind], nowHot = perfect ? hot + 1 : 0;
-      root.classList.remove('is-flying'); root.classList.add('is-scored');
+      root.classList.remove('is-flying'); root.classList.remove('is-sight'); root.classList.add('is-scored');
+      if (keeper.stop == null) keeper.stop = keeperNow();
+      paintSight();
       if (perfect) { root.classList.add('is-perfect'); var tg = el('sgTarget'); if (tg) tg.setAttribute('opacity', 0); }
       cheer(words + (nowHot > 1 ? '  ×' + nowHot : ''), perfect); burst(at.x, at.y, perfect);
       var c = el('sgCount'), plus = el('sgPlus'), hg = el('sgHot'), hn = el('sgHotN');
@@ -498,9 +607,24 @@
       if (status) status.textContent = words + (nowHot > 1 ? ' That’s ' + nowHot + ' perfect in a row.' : '') + ' Here’s what could happen.';
       try { if (global.navigator.vibrate) global.navigator.vibrate(perfect ? [18, 40, 28] : 22); } catch (e) { /* no haptics */ }
       settle(cam || { z: 1, x: 200, y: 150 });
-      later(function () { if (opts.onDone) opts.onDone({ sport: sport, perfect: perfect, cheer: words }); }, reduced ? 700 : 1600);
+      later(function () { if (opts.onDone) opts.onDone({ sport: sport, made: true, kind: kind, perfect: perfect, cheer: words }); }, reduced ? 700 : 1600);
     }
-    /* send the ball: aim -1…1, power 0…1 */
+    /* it did not go in: a kind word, no penalty, and the outcome is shown all the same */
+    function missed(p, cam) {
+      if (state === 'scored') return;
+      state = 'scored';
+      var words = INFO[sport].miss[p.miss] || 'So close!';
+      root.classList.remove('is-flying'); root.classList.remove('is-sight'); root.classList.add('is-missed');
+      if (keeper.stop == null) keeper.stop = keeperNow();
+      paintSight();
+      cheer(words, false, true);
+      var hg = el('sgHot'); if (hg) hg.setAttribute('opacity', 0);
+      if (status) status.textContent = words + ' Good try. Here’s what could happen.';
+      settle(cam || { z: 1, x: 200, y: 150 });
+      later(function () { if (opts.onDone) opts.onDone({ sport: sport, made: false, kind: 3, miss: p.miss, perfect: false, cheer: words }); }, reduced ? 700 : 1500);
+    }
+    function ended(p, cam) { if (p.kind === 3) { SFX.miss(); missed(p, cam); } else score(p.kind, p.at, cam); }
+    /* send the ball: aim 0 = dead centre of the target (see NORM), power 0…1 */
     function shoot(aim, power) {
       if (state !== 'ready' || !alive()) return;
       state = 'flying';
@@ -510,44 +634,63 @@
       goBtn.disabled = true;
       Array.prototype.forEach.call(root.querySelectorAll('[data-sg-sport]'), function (b) { b.disabled = true; });
       ctx();
-      var p = plan(sport, clamp(aim, -1, 1), clamp(power, 0, 1), { x: ballAt.x, y: ballAt.y, s: 1 }, set), legs = p.legs, last = legs[legs.length - 1];
+      root.classList.remove('is-sight');
+      var arrive = null, p = plan(sport, clamp(aim, -3, 3), clamp(power, 0, 1), { x: ballAt.x, y: ballAt.y, s: 1 }, set, function (ms) { arrive = { x: keeperX(Date.now() + ms), ms: ms }; return arrive.x; });
+      var legs = p.legs, last = legs[legs.length - 1];
+      /* the goalie is where the plan said they would be when the ball gets there, and stays */
+      if (arrive) { if (reduced) keeper.stop = arrive.x; else later(function () { keeper.stop = arrive.x; paintKeeper(); }, arrive.ms); }
+      paintSight();
       var perfect = p.kind === 0, color = perfect ? '#ffd76a' : hot > 1 ? '#ff9a3d' : (skinOf(skin).trail || '#ffffff');
       var cam = { z: 1.3, x: p.at.x, y: p.at.y + 34 };
       var finish = function () { legs.forEach(function (l) { if (l.fx) l.fx(1); }); set.ball(last.at(1)); clearTrail(); };
-      if (reduced) { finish(); SFX.score(sport, perfect, perfect ? hot + 1 : 0); score(p.kind, p.at, null); return; }
+      if (reduced) { finish(); if (p.kind !== 3) SFX.score(sport, perfect, perfect ? hot + 1 : 0); ended(p, null); return; }
       legs.forEach(function (leg, i) {
         leg.start = function () { if (i === 0) SFX.launch(sport); if (leg.sfx === 'score') SFX.score(sport, perfect, perfect ? hot + 1 : 0); else if (leg.sfx && SFX[leg.sfx]) SFX[leg.sfx](); if (i === 1) clearTrail(); };
       });
       /* while the ball is on its way the view follows it in, and it leaves a trail */
       legs[0].each = function (t, pos) { var e = easeOut(t); set.cam(mix(1, cam.z, e), mix(200, cam.x, e), mix(150, cam.y, e)); paintTrail(pos, color); };
-      run(legs, function () { score(p.kind, p.at, cam); });
+      run(legs, function () { if (p.kind === 3) clearTrail(); ended(p, cam); });
       /* if the page was in the background and no frames ran, still finish, with the ball where it ends up */
       later(function () {
         if (state !== 'flying') return;
         global.cancelAnimationFrame(raf);
-        finish(); SFX.score(sport, perfect, perfect ? hot + 1 : 0); score(p.kind, p.at, null);
+        finish(); if (p.kind !== 3) SFX.score(sport, perfect, perfect ? hot + 1 : 0); ended(p, null);
       }, 3600);
     }
     /* ── the swipe (a finger, a mouse drag, a pen) ── */
     function unit() { return W / (stage.clientWidth || W); }
     function reading(dx, dy, ms) {
-      /* dx, dy in picture units (up is negative). Returns where the swipe points and how hard it was. */
-      var up = Math.max(1, -dy), aim = clamp(dx / up * 1.5, -1, 1);
-      var power = clamp(up / 150 * 0.7 + (up / Math.max(60, ms)) * 0.55, 0.3, 1);
-      return { aim: aim, power: power };
+      /* dx, dy in picture units (up is negative). The swipe is a line from where the ball starts: where that
+         line crosses the target's height is where the ball lands. Its length (and a little, its speed) is the power. */
+      var up = Math.max(1, -dy), land = base.x + dx / up * DEPTH[sport];
+      var power = clamp(up / 150 + Math.min(0.2, up / Math.max(60, ms) * 0.3), 0.2, 1);
+      return { aim: clamp((land - 200) / NORM[sport], -3, 3), power: power, land: land };
     }
     function preview(r) {
-      /* a few dots from the ball toward where this swipe would send it */
-      var to = sport === 'basketball' ? { x: 200 + r.aim * 30, y: 96 } : sport === 'soccer' ? { x: 200 + clamp(r.aim, -0.93, 0.93) * 82, y: mix(150, 86, r.power) } : { x: 200 + clamp(r.aim, -0.9, 0.9) * 46, y: 76 };
-      var pts = [];
-      for (var i = 1; i <= 4; i++) { var t = i / 5.4; pts.push({ x: mix(ballAt.x, to.x, t), y: mix(ballAt.y, to.y, t) - 4 * 46 * t * (1 - t) }); }
+      /* dots from the ball toward where this swipe would send it; they stop halfway while the swipe is too short */
+      var to = { x: clamp(r.land, 14, 386), y: sport === 'soccer' ? mix(150, 86, r.power) : SIGHT[sport].y }, reach = r.power < SOFT ? 0.5 : 1, pts = [];
+      for (var i = 1; i <= 4; i++) { var t = i / 4.6 * reach; pts.push({ x: mix(base.x, to.x, t), y: mix(base.y - 26, to.y, t) - 4 * 30 * t * (1 - t) }); }
       set.aim(pts);
+    }
+    /* the aim mark, for a tap, a click, the button or the keyboard: the first press starts it, the second shoots */
+    function startSight(auto) {
+      sight = { t0: Date.now(), auto: auto, aim: (base.x - 200) / NORM[sport] };
+      root.classList.add('is-sight'); root.classList.remove('is-nudge');
+      if (bubble) bubble.textContent = (finePointer() ? 'Click again to ' : 'Tap again to ') + INFO[sport].verb + '!';
+      var gl = root.querySelector('[data-sg="golabel"]'); if (gl) gl.textContent = INFO[sport].go;
+      if (status) status.textContent = 'Aiming. Press again when the mark is on the ' + INFO[sport].target + '.';
+      ctx(); SFX.pick(); paintSight();
+    }
+    function tap() {
+      if (state !== 'ready') return;
+      if (!sight) { startSight(true); return; }
+      shoot(sightAim(), SIGHT[sport].power);
     }
     function home(ms) {
       /* a swipe that did not go up: the ball slides back and the hint shows again */
       var from = { x: ballAt.x, y: ballAt.y };
-      if (reduced || !ms) { set.ball({ x: START.x, y: START.y, s: 1 }); return; }
-      run([{ ms: ms, at: function (t) { var e = easeOut(t); return { x: mix(from.x, START.x, e), y: mix(from.y, START.y, e), s: 1 }; } }], function () {});
+      if (reduced || !ms) { set.ball({ x: base.x, y: base.y, s: 1 }); return; }
+      run([{ ms: ms, at: function (t) { var e = easeOut(t); return { x: mix(from.x, base.x, e), y: mix(from.y, base.y, e), s: 1 }; } }], function () {});
     }
     function down(id, x, y, t) {
       if (state !== 'ready') return false;
@@ -561,9 +704,10 @@
       if (!drag || id !== drag.id || state !== 'ready') return false;
       var k = unit(), dx = (x - drag.x) * k, dy = (y - drag.y) * k;
       drag.moved = Math.max(drag.moved, Math.abs(dx) + Math.abs(dy));
+      if (sight && drag.moved >= 8) { sight = null; root.classList.remove('is-sight'); paintSight(); if (bubble) bubble.textContent = bubbleText(sport); var gl = root.querySelector('[data-sg="golabel"]'); if (gl) gl.textContent = 'Aim'; }
       /* the ball comes along with the finger a little, so the swipe is felt before it is let go */
-      set.ball({ x: START.x + clamp(dx * 0.4, -46, 46), y: START.y + clamp(dy * 0.4, -52, 12), s: 1, spin: dx * 0.6 });
-      if (dy < -10) preview(reading(dx, dy, 200)); else set.aim(null);
+      set.ball({ x: base.x + clamp(dx * 0.4, -46, 46), y: base.y + clamp(dy * 0.4, -52, 12), s: 1, spin: dx * 0.6 });
+      if (dy < -10) preview(reading(dx, dy, 400)); else set.aim(null);
       return true;
     }
     function up(id, x, y, t, cancelled) {
@@ -573,7 +717,7 @@
       root.classList.remove('is-drag');
       if (state !== 'ready') return;
       if (!cancelled && dy < -14) { var r = reading(dx, dy, ms); shoot(r.aim, r.power); return; }
-      if (!cancelled && moved < 8) { shoot((Math.random() - 0.5) * 0.9, 0.62); return; }   /* a plain tap or click */
+      if (!cancelled && moved < 8) { set.ball({ x: base.x, y: base.y, s: 1 }); tap(); return; }   /* a plain tap or click */
       set.aim(null); home(180);
     }
     if (global.PointerEvent) {
@@ -600,22 +744,33 @@
       if (state !== 'ready') return;
       e.preventDefault();
       var now = Date.now();
-      if (now - wheel.t > 400) { wheel.n = 0; wheel.x = 0; }
-      wheel.t = now; wheel.n += Math.abs(e.deltaY) + Math.abs(e.deltaX); wheel.x += e.deltaX;
-      if (wheel.n >= 50) shoot(clamp(-wheel.x / 140, -1, 1), clamp(0.5 + wheel.n / 500, 0.5, 0.95));
+      if (now - wheel.t > 400) { wheel.n = 0; wheel.x = 0; wheel.y = 0; }
+      wheel.t = now; wheel.n += Math.abs(e.deltaY) + Math.abs(e.deltaX); wheel.x += e.deltaX; wheel.y += Math.abs(e.deltaY);
+      if (wheel.n < 50) return;
+      /* a mouse wheel has no sideways part to aim with, so it works like a tap; a two-finger swipe aims like a finger */
+      if (Math.abs(wheel.x) < 4) { wheel.n = 0; tap(); return; }
+      var wr = reading(-wheel.x, -Math.max(30, wheel.y), 200);
+      shoot(wr.aim, clamp(0.5 + wheel.n / 500, 0.5, 0.95));
     }, { passive: false });
     /* the keyboard, while the picture has the focus */
     stage.addEventListener('keydown', function (e) {
       if (state !== 'ready') return;
       var k = e.key;
-      if (k === 'Enter' || k === ' ' || k === 'Spacebar' || k === 'ArrowUp') { e.preventDefault(); shoot((Math.random() - 0.5) * 0.3, 0.75); }
-      else if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); shoot((k === 'ArrowLeft' ? -1 : 1) * 0.72, 0.8); }
+      if (k === 'Enter' || k === ' ' || k === 'Spacebar' || k === 'ArrowUp') { e.preventDefault(); tap(); }
+      else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        /* the arrow keys take over the aim mark and move it a step at a time */
+        e.preventDefault();
+        var cur = sight ? sightAim() : (base.x - 200) / NORM[sport];
+        if (!sight) startSight(false);
+        sight.auto = false; sight.aim = clamp(cur + (k === 'ArrowLeft' ? -0.12 : 0.12), -1.7, 1.7);
+        paintSight();
+      }
     });
     /* nobody has taken the shot after a few seconds: point at the easy way */
     later(function () {
       if (state !== 'ready' || drag) return;
       root.classList.add('is-nudge');
-      if (bubble) bubble.textContent = finePointer() ? 'Click the ball!' : 'Tap the ball!';
+      if (bubble && !sight) bubble.textContent = finePointer() ? 'Or click the ball!' : 'Or tap the ball!';
     }, 6000);
     function pick(sp) {
       if (state !== 'ready' || SPORTS.indexOf(sp) < 0 || sp === sport) return;
@@ -623,11 +778,13 @@
       var tmp = document.createElement('div'), old = stage.querySelector('svg');
       tmp.innerHTML = scene(sp, { count: count, hot: hot, skin: skin });
       stage.replaceChild(tmp.firstChild, old);
-      ballAt = { x: START.x, y: START.y, s: 1 };
+      sight = null; root.classList.remove('is-sight');
+      layout();
+      if (bubble) bubble.textContent = bubbleText(sp);
       Array.prototype.forEach.call(root.querySelectorAll('[data-sg-sport]'), function (b) {
         var on = b.getAttribute('data-sg-sport') === sp; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      root.querySelector('[data-sg="golabel"]').textContent = INFO[sp].go;
+      root.querySelector('[data-sg="golabel"]').textContent = 'Aim';
       root.querySelector('[data-sg="goicon"]').innerHTML = icon(sp, skin);
       root.querySelector('[data-sg="lead"]').textContent = leadText(sp);
       root.querySelector('[data-sg="tip"]').textContent = INFO[sp].tip;
@@ -646,10 +803,14 @@
       if (b) { pick(b.getAttribute('data-sg-sport')); return; }
       b = e.target.closest('[data-sg="sound"]');
       if (b) { sound(b); return; }
-      /* the button, for anyone who would rather not swipe: a good shot, sometimes a perfect one */
-      if (e.target.closest('[data-sg="go"]')) shoot(Math.random() < 0.4 ? (sport === 'soccer' ? (Math.random() < 0.5 ? -0.7 : 0.7) : (Math.random() - 0.5) * 0.3) : (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * (sport === 'soccer' ? 0.1 : 0.3)), 0.72);
+      /* the button, for anyone who would rather not swipe: one press to aim, one to shoot */
+      if (e.target.closest('[data-sg="go"]')) tap();
     });
-    return { destroy: function () { dead = true; drag = null; global.cancelAnimationFrame(raf); timers.forEach(clearTimeout); } };
+    /* this shot starts straight ahead one time in five, otherwise a little to the left or the right */
+    base.x = START.x + (opts.offset != null ? opts.offset : Math.random() < 0.2 ? 0 : (Math.random() < 0.5 ? -1 : 1) * Math.round(30 + Math.random() * 46));
+    layout();
+    idle = global.requestAnimationFrame(tick);
+    return { destroy: function () { dead = true; drag = null; global.cancelAnimationFrame(raf); global.cancelAnimationFrame(idle); timers.forEach(clearTimeout); } };
   }
 
   global.CRGame = { sports: SPORTS, info: INFO, skins: SKINS, skinFor: skinFor, html: html, mount: mount, reward: reward, stats: stats, icon: icon };

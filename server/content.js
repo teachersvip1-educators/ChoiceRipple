@@ -1,4 +1,4 @@
-/* The scenarios: read from the content files (js/data.js, js/data-faith.js, js/levels-*.js),
+/* The scenarios: read from the content files (js/data.js, js/data-faith.js, js/levels-*.js, js/packs/*.js),
    saved into the database's `scenarios` table when the server starts, and handed to the app
    from the database as /content.js.
 
@@ -26,6 +26,13 @@ function readFiles() {
   ctx.CRData.addLevels = o => { Object.keys(o).forEach(id => { wording[id] = Object.assign(wording[id] || {}, o[id]); }); };
   fs.readdirSync(path.join(ROOT, 'js')).filter(f => /^levels-\d+\.js$/.test(f)).sort((a, b) => parseInt(a.slice(7), 10) - parseInt(b.slice(7), 10))
     .forEach(f => run('js/' + f));
+  /* the packs: one topic each, in the order the topics are listed in js/topics-more.js */
+  const packs = path.join(ROOT, 'js', 'packs');
+  if (fs.existsSync(packs)) {
+    if (fs.existsSync(path.join(ROOT, 'js', 'topics-more.js'))) run('js/topics-more.js');
+    const order = ctx.CRData.allTopics.map(t => t.id), at = f => { const i = order.indexOf(f.slice(0, -3)); return i < 0 ? order.length : i; };
+    fs.readdirSync(packs).filter(f => /\.js$/.test(f)).sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1)).forEach(f => run('js/packs/' + f));
+  }
   ctx.CRData.setLevel('middle');
   const list = JSON.parse(JSON.stringify(ctx.CRData.scenarios));
   return list.map((s, i) => {
