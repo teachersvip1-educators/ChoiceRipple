@@ -24,14 +24,18 @@ What's inside
 -------------
 index.html          App shell
 css/styles.css      Styling (phone-first; dark and light views, ripple rings)
-js/data.js          Sections, the 12 topics, the grade levels, and the
-                    32 Everyday Life scenarios
+js/data.js          Sections, the first 12 topics, the grade levels, and the
+                    first 32 Everyday Life scenarios
 js/data-faith.js    The 16 Faith and Spiritual Growth scenarios, each with its
                     scripture (verse: the reference, and the link code)
 js/levels-1.js to   The same 48 scenarios reworded for Grades 3-5 and for K-2
 js/levels-4.js      (the wording in data.js and data-faith.js is Grades 6-8)
 js/levels-5.js      High school (Grades 9-12) wording for the 16 faith scenarios
 js/levels-6.js      Adult wording for the 16 faith scenarios
+js/topics-more.js   The 50 topics added after the first twelve
+js/packs/<topic>.js One file for each of those topics: its 10 scenarios,
+                    each with the wording for every grade level
+tools/check-packs.js  Checks the packs (see "Editing content")
 js/game.js          The quick sports action on step 3 (see "The step 3 game")
 audio/voices.js     The recorded read-aloud voices (empty until one is recorded)
 audio/lines.json    Every sentence the app reads aloud, for the recorder
@@ -58,16 +62,48 @@ img/                The ChoiceLabs logo: the header logo (logo-header-dark.png
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 
-The library: 48 scenarios, 12 topics, 4 scenarios in each
----------------------------------------------------------
-Everyday Life (32)
-  Bullying and exclusion · Conflict and anger · Friendship and peer
-  pressure · Digital choices and social media · Honesty and integrity ·
-  Emotions and self-control · Communication and respect · Safety and
-  asking for help
-Faith and Spiritual Growth (16)
-  Fear and trusting God · Prayer and patience · Forgiveness and grace ·
-  Identity, purpose, and doing what is right
+The library: 548 scenarios in 62 topics
+----------------------------------------
+Everyday Life (282 scenarios, 33 topics)
+  The first eight topics, 4 scenarios each:
+    Bullying and exclusion · Conflict and anger ·
+    Friendship and peer pressure · Digital choices and social media ·
+    Honesty and integrity · Emotions and self-control ·
+    Communication and respect · Safety and asking for help
+  25 more topics, 10 scenarios each:
+    Family and siblings · Responsibility and chores ·
+    Schoolwork and study habits · Teamwork and group projects ·
+    Sportsmanship and competition · Kindness and helping others ·
+    Differences and belonging · Mistakes and making things right ·
+    Worry and nervous feelings · Changes and new beginnings ·
+    Confidence and self-talk · Hard things and not giving up ·
+    Boundaries and saying no · Money and smart choices ·
+    Healthy habits · Screen time and gaming · Rules and fair play ·
+    Gratitude and jealousy · Speaking up and leading ·
+    Neighbors and community · Loss and disappointment ·
+    Rumors and secrets · Teachers, coaches and other adults ·
+    Time and keeping promises · Sharing and borrowing
+Faith and Spiritual Growth (266 scenarios, 29 topics)
+  The first four topics, 4 scenarios each:
+    Fear and trusting God · Prayer and patience ·
+    Forgiveness and grace · Identity, purpose, and doing what is right
+  25 more topics, 10 scenarios each, every one with its scripture:
+    Gratitude and contentment · Generosity and giving · Serving others ·
+    Loving your neighbor · Truth and integrity ·
+    Temptation and self-control · Anger and peacemaking ·
+    Hard times and hope · Grief and comfort · Doubt and big questions ·
+    Worship and rest · Wisdom and decisions · Humility and pride ·
+    Jealousy and comparison · Sharing your faith ·
+    Church family and belonging · Family and honoring parents ·
+    Words that build up · Stewardship and responsibility ·
+    Work and doing your best · Justice and compassion ·
+    Guarding your heart · Standing firm under pressure ·
+    Confession and making it right · Loving difficult people
+
+With this many topics, the library and the "Assign practice" lists show
+one bar per topic: open a topic to see its scenarios. The library also has
+a "Find a scenario" box that searches titles, places, questions and topic
+names. A student's "Progress by topic" lists the topics they have started.
 
 Students see only the practices assigned to them, plus any optional ones a
 parent or teacher makes available. Parents and teachers can browse and
@@ -399,13 +435,16 @@ Running on Railway
      DATABASE_URL = ${{Postgres.DATABASE_URL}}
    (Railway offers it as a reference to the Postgres service.)
 4. Settings -> Networking -> Generate Domain, for the site's web address.
-5. Deploy. The log should say "Scenarios in the database: 48 (48 added …)"
+5. Deploy. The log should say "Scenarios in the database: 548 (548 added …)"
    and "ChoiceLabs is running … with a postgres database".
 On every start the server creates its tables if they are missing and
-copies the 48 scenarios from the content files into the database table
+copies the 548 scenarios from the content files into the database table
 `scenarios`; the app then loads them from the database. Changing a
 scenario in the files updates the database on the next deploy. To protect a
 scenario edited directly in the database, set its `edited` column to true.
+The scenarios are sent to the browser compressed (about a quarter of their
+size), and a browser that already has the current copy is not sent it
+again.
 Without DATABASE_URL the site still runs, as the demo only.
 Optional variables: SEED_SCENARIOS=off (don't copy the scenarios on
 start), PGSSL=require (only when connecting through Railway's public
@@ -569,6 +608,20 @@ Scenarios live in js/data.js and js/data-faith.js. Each choice carries:
   act     which picture shows the choice (the list is ACTS in js/art.js)
   to      optional: who shares that picture (a person in the scene,
           'adult', or 'solo')
+The topics added later are packs: js/packs/<topic id>.js holds that
+topic's scenarios as plain JSON. Each scenario is written for Grades 6-8
+and carries `levels`: "upper" and "early" for every pack, plus "high" and
+"adult" in the faith-based packs. To change wording, edit the file, then
+run
+     node tools/check-packs.js <topic id>
+(or with no topic, to check them all). It reports anything that would
+break the app or let a reader down: a missing level or choice, a picture
+word the artist does not know, K-2 sentences longer than 12 words, a
+scripture reference that does not match its link code, a repeated id or
+title. Lines that start with "check" are words worth a second look, not
+errors. To add a topic: add it to js/topics-more.js, add its file to
+js/packs/, and add its <script> line to index.html between the
+"packs" comments.
 A new scenario's picture is described by its `scene` line: the background,
 the student's expression and pose, and up to two other people. The first 24
 scenarios have hand-drawn scenes instead: the function with the same id in
