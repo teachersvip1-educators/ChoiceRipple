@@ -73,6 +73,14 @@ create table if not exists enquiries (
   answered boolean not null default false,
   created_at timestamptz not null default now()
 );
+-- class codes: students type one, with their first name, to join a teacher's class
+create table if not exists class_codes (
+  code text primary key,
+  account_id integer not null references accounts(id) on delete cascade,
+  gid text not null,
+  created_at timestamptz not null default now(),
+  unique (account_id, gid)
+);
 create table if not exists scenarios (
   id text primary key,
   position integer not null,

@@ -33,6 +33,12 @@
     return c;
   }
   function newPin() { return ('000' + rnd(10000)).slice(-4); }
+  /* a class code: 5 letters and numbers, so it never looks like a student's own access code (6) */
+  function newClassCode(s) {
+    var c, used = function (x) { return s.groups.some(function (g) { return g.join === x; }); };
+    do { c = ''; for (var i = 0; i < 5; i++) c += CODE_ABC.charAt(rnd(CODE_ABC.length)); } while (used(c));
+    return c;
+  }
 
   /* ───────── state ───────── */
   function daysAgo(n, h) { var d = new Date(Date.now() - n * DAY); d.setHours(h || 16, 12, 0, 0); return d.toISOString(); }
@@ -131,6 +137,7 @@
     return migrate(seed());
   }
   function save() {
+    if (PEEK) return;
     if (live()) { queueSync(); return; }
     if (MODE === 'guest') return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep running in memory */ }
@@ -189,7 +196,7 @@
   /* send what changed; keep is for the last save as the page closes */
   function flush(keep) {
     clearTimeout(sync.timer); sync.timer = 0;
-    if (!live() || !state) return;
+    if (!live() || !state || PEEK) return;
     if (sync.busy) { sync.again = true; return; }
     var req;
     if (MODE === 'student') {
@@ -287,7 +294,7 @@
       if (j.status === 200) {
         try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ }
         var wp = wantPlan();
-        leave(wp ? '#/pricing/go/' + wp : j.role === 'teacher' ? '#/teacher' : '#/parent');
+        leave(wp ? '#/pricing/go/' + wp : j.role === 'teacher' ? (j.gid ? '#/teacher/g/' + j.gid : '#/teacher') : '#/parent');
         return;
       }
       formBusy(f, false, 'acctMsg', j.error || 'That didn’t work. Try again.');
@@ -298,13 +305,14 @@
     document.body.setAttribute('data-mode', MODE);
     var el = document.getElementById('acct'), bar = document.getElementById('modeBar'), foot = document.getElementById('footNote');
     var note = '<span id="syncNote" class="sync-note" role="status" aria-live="polite"></span>';
-    if (el) el.innerHTML = note + (MODE === 'adult' ? '<span class="acct-who" title="' + esc(WHO.email) + '">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Log out</button>'
+    if (el) el.innerHTML = note + (PEEK ? '<span class="acct-demo">Student view</span>' : MODE === 'adult' ? '<span class="acct-who" title="' + esc(WHO.email) + '">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Log out</button>'
       : MODE === 'student' ? '<span class="acct-who">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Sign out</button>'
       : MODE === 'guest' ? '<a class="btn small ghost" href="#/login">Log in</a>'
       : MODE === 'demo' ? '<span class="acct-demo">Demo</span>' : '');
     if (bar) {
-      bar.hidden = MODE !== 'demo';
-      bar.innerHTML = MODE === 'demo' ? '<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
+      bar.hidden = MODE !== 'demo' && !PEEK;
+      bar.innerHTML = PEEK ? '<p><strong>This is what students in ' + esc(PEEK.name) + ' see.</strong> Try anything: nothing here is saved, and your class doesn’t change. <button type="button" class="linklike" data-act="peek-exit">Close the student view</button></p>'
+        : MODE === 'demo' ? '<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
     }
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
@@ -868,10 +876,14 @@
   var previewLevel = 'middle'; // the grade level adults are previewing at
   var lockNote = false;      // a members-only preview was just refused: say so on the Pricing page
   var pendingAssign = false; // "Assign practice" was tapped on a card: open the next page at its assign list
+  var classCodes = {};       // class codes the server has made (class id → code)
+  var PEEK = null;           // "See what students see": this tab shows a class's student view and saves nothing
+  var justAdded = null;      // the child a parent just added: the parent page offers "Start as …"
+  var pollTimer = 0;         // a class page and its board check every few seconds for students who joined
   function route() {
     var h = location.hash.replace(/^#\/?/, '');
     var p = h.split('/').filter(Boolean);
-    return { name: p[0] || 'home', a: p[1], b: p[2] };
+    return { name: p[0] || 'home', a: p[1], b: p[2], c: p[3] };
   }
   function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
   function backBtn(fallback, label) { return '<a class="back" data-act="back" href="' + esc(fallback) + '">' + ICON.back + ' ' + (label || 'Back') + '</a>'; }
@@ -892,15 +904,24 @@
     }
     if (MODE === 'student' && (r.name === 'parent' || r.name === 'teacher' || r.name === 'login' || r.name === 'signup' || r.name === 'enquire' || r.name === 'forgot')) { location.replace('#/student'); return; }
     if (MODE === 'adult' && (r.name === 'login' || r.name === 'signup')) { location.replace(WHO.role === 'teacher' ? '#/teacher' : '#/parent'); return; }
+    if (r.name === 'peek') {
+      /* "See what students see" opened in a tab that was already showing ChoiceLabs: start the student view afresh */
+      try { sessionStorage.setItem('choiceLab.peek', String(r.a || '')); } catch (e) { /* no storage */ }
+      leave('#/student');
+      return;
+    }
+    if (PEEK && ['student', 'practice', 'done', 'preview'].indexOf(r.name) < 0) { location.replace('#/student'); return; }
     if (MODE === 'guest' && (r.name === 'practice' || r.name === 'done')) { location.replace('#/student'); return; }
     if (r.name === 'join') {
-      /* a student's own sign-in link: carry the code to the sign-in page, where they still type their PIN */
-      if (ACCESS || MODE === 'guest') {
-        joinCode = String(r.a || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      /* a sign-in link or a class's QR code: carry the code to the code page. A class code (5) then asks
+         for a first name; a student's own access code (6) for their PIN */
+      var jc = String(r.a || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      if (ACCESS || MODE === 'guest' || jc.length === 5) {
+        joinCode = jc;
         var cur = activeStudent();
-        if (cur && cur.code !== joinCode) { state.active = null; save(); }
+        if (cur && cur.code !== joinCode && MODE !== 'student') { state.active = null; save(); }
       }
-      location.replace('#/student');
+      location.replace(MODE === 'student' ? '#/student' : '#/student/code');
       return;
     }
     if (trail[trail.length - 2] === here && !keepScroll) trail.pop(); else if (trail[trail.length - 1] !== here) trail.push(here);
@@ -918,17 +939,19 @@
     D.setLevel(r.name === 'preview' || r.name === 'library' ? previewLevel : forSt ? levelOf(forSt) : 'middle');
     voiceName = forSt && !adultPage ? (forSt.voice || state.voice || '') : '';
     if (adultPage) Voice.recVoices().forEach(function (v) { Voice.need(v.id); }); else Voice.need(Voice.recFor());
+    if (!(r.name === 'parent' && !r.a)) justAdded = null;
     if (r.name === 'login' || r.name === 'signup' || (MODE === 'guest' && (r.name === 'parent' || r.name === 'teacher'))) {
-      nav = r.name === 'parent' || r.name === 'teacher' ? r.name : lastRole;
-      html = viewAccount(r.name === 'signup' ? 'signup' : 'login', r.name === 'parent' || r.name === 'teacher' ? r.name : lastRole);
+      var forRole = r.name === 'parent' || r.name === 'teacher' ? r.name : r.a === 'parent' || r.a === 'teacher' ? r.a : lastRole;
+      nav = forRole === 'parent' || forRole === 'teacher' ? forRole : lastRole;
+      html = viewAccount(r.name === 'signup' ? 'signup' : 'login', forRole);
     }
-    else if (r.name === 'student') { nav = 'student'; lookNow = lookOf(activeStudent()); html = r.a === 'profile' ? viewProfileEdit() : viewStudent(); }
+    else if (r.name === 'student') { nav = 'student'; lookNow = lookOf(activeStudent()); html = r.a === 'profile' ? viewProfileEdit() : r.a === 'code' ? viewCode() : viewStudent(); }
     else if (r.name === 'practice') { nav = 'student'; lookNow = lookOf(activeStudent()); html = viewPlay(r.a, 'practice'); }
     else if (r.name === 'preview') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewPlay(r.a, 'preview'); }
     else if (r.name === 'done') { nav = 'student'; lookNow = lookOf(activeStudent()); html = viewDone(); }
     else if (r.name === 'library') { nav = lastRole === 'student' ? 'home' : lastRole; html = viewLibrary(); }
     else if (r.name === 'parent') { nav = 'parent'; lookNow = r.a ? lookOf(student(r.a)) : null; html = r.a ? viewParentStudent(r.a) : viewParent(); }
-    else if (r.name === 'teacher') { nav = 'teacher'; lookNow = r.a === 's' ? lookOf(student(r.b)) : null; html = r.a === 'g' ? viewTeacherGroup(r.b) : r.a === 's' ? viewTeacherStudent(r.b) : viewTeacher(); }
+    else if (r.name === 'teacher') { nav = 'teacher'; lookNow = r.a === 's' ? lookOf(student(r.b)) : null; html = r.a === 'g' ? viewTeacherGroup(r.b) : r.a === 's' ? viewTeacherStudent(r.b) : r.a === 'board' ? viewBoard(r.b) : viewTeacher(); }
     else if (r.name === 'pricing') { nav = 'pricing'; html = viewPricing(r.a, r.b); }
     else if (r.name === 'enquire') { nav = 'pricing'; html = viewEnquire(); }
     else if (r.name === 'forgot') { nav = lastRole; html = viewForgot(); }
@@ -944,6 +967,14 @@
     app.classList.toggle('no-anim', !!keepScroll);
     app.innerHTML = html;
     mountGame();
+    var onBoard = r.name === 'teacher' && r.a === 'board';
+    document.body.classList.toggle('on-board', onBoard);
+    if (onBoard && r.c === 'print') {
+      /* "Print" from the class page: print the board once, without printing again when it is drawn again */
+      history.replaceState(null, '', '#/teacher/board/' + r.b);
+      setTimeout(function () { window.print(); }, 400);
+    }
+    pollClass(r);
     Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (a) {
       var on = a.getAttribute('data-nav') === nav;
       a.classList.toggle('is-active', on);
@@ -975,6 +1006,15 @@
       return '<button type="button" class="fchip' + (cur === g.id ? ' is-on' : '') + '" data-act="' + act + '" data-group="' + g.id + '" aria-pressed="' + (cur === g.id) + '">' + esc(g.tab || g.name) + n + '</button>';
     }).join('') + '</div>';
   }
+  /* the three ways in, on the front page */
+  function whoCard(k) {
+    var guest = MODE === 'guest', c = {
+      teacher: { href: guest ? '#/signup/teacher' : '#/teacher', t: 'I’m a teacher', p: 'Make a class. Students join with a code.' },
+      parent: { href: guest ? '#/signup/parent' : '#/parent', t: 'I’m a parent', p: 'Add your child, then practice together on this device.' },
+      code: { href: MODE === 'student' ? '#/student' : '#/student/code', t: 'I have a code', p: 'Students: type the code from your teacher or parent.' }
+    }[k];
+    return '<a class="who-pick who-' + k + '" href="' + c.href + '"><span class="who-txt"><strong>' + c.t + '</strong><span>' + c.p + '</span></span>' + ICON.arrow + '</a>';
+  }
   function viewHome() {
     var f = D.scenario(D.featured[0]);
     return '<div class="page">' +
@@ -982,8 +1022,8 @@
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For elementary &amp; middle school students, and the adults who support them</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
-          '<div class="actions"><a class="btn primary" href="#/student">I’m a student</a><a class="btn ghost" href="#/parent">I’m a parent</a><a class="btn ghost" href="#/teacher">I’m a teacher</a>' +
-            (MODE === 'guest' ? '<a class="btn quiet" href="#/demo">Try the demo</a>' : '') + '</div></div>' +
+          '<div class="who3">' + whoCard('teacher') + whoCard('parent') + whoCard('code') + '</div>' +
+          (MODE === 'guest' ? '<p class="who3-login">Already have an account? <a href="#/login">Log in</a></p>' : '') + '</div>' +
         '<div class="hero-stage"><div class="stage-bg">' + rings('live', 9) + '</div><aside class="hero-demo" aria-label="Sample practice">' +
           '<div class="demo-head">' + art(f.id, 'art-card') + '<div>' + chip(f.topic) + '<h2>' + esc(f.title) + '</h2><p class="place">' + ICON.pin + esc(f.place) + '</p></div></div>' +
           '<p class="demo-ask">' + esc(f.ask) + '</p>' +
@@ -1147,21 +1187,60 @@
         var n = doneList(s.id).length;
         return '<button type="button" class="who-card" data-act="pick-student" data-id="' + s.id + '">' + avatar(s, 'lg') + '<strong>' + esc(s.name) + '</strong><span>' + gradeText(s) + ' · ' + plural(n, 'practice') + ' done</span></button>';
       }).join('') + '</div>' +
+      '<p class="hint"><a href="#/student/code">Have a class code? Type it here.</a></p>' +
       '<p class="hint">Not on the list? A parent or teacher can add you from their view. To change who is practicing on this device, a parent or teacher opens that student’s profile and taps “Open practice.”</p>' +
     '</section></div>';
   }
+  /* "I have a code": a class code (5 letters and numbers) and a first name, or a student's own access code (6) and PIN */
+  function codeKind(v) { var n = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').length; return n === 5 ? 'class' : n === 6 ? 'pin' : ''; }
   function viewStudentSignIn() {
+    var kind = codeKind(joinCode);
     return '<div class="page narrow"><section class="panel center signin">' +
-      '<p class="eyebrow">Student practice</p><h1>Open your practice</h1>' +
-      '<p class="lede">Type the access code and 4-digit PIN your parent or teacher gave you. You don’t need an email address.</p>' +
+      '<p class="eyebrow">Students</p><h1>Type your code</h1>' +
+      '<p class="lede">Your teacher or parent gave you a code. Type it here. You don’t need an email address.</p>' +
+      (MODE === 'adult' ? '<p class="hint warn-note">You’re logged in as ' + esc(first(WHO.name)) + ' on this device. Joining with a code logs you out here. To look around as a student, use “See what students see” on your class page.</p>' : '') +
       '<form id="signInForm" class="signin-form" novalidate>' +
-        '<label class="field"><span>Access code</span><input name="code" class="codein" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="6 letters and numbers" value="' + esc(joinCode) + '"></label>' +
-        '<label class="field"><span>PIN</span><input name="pin" class="codein" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 digits"></label>' +
+        '<label class="field"><span>Code</span><input name="code" id="codeIn" class="codein code-big" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE" value="' + esc(joinCode) + '"></label>' +
+        '<label class="field" id="nameBox"' + (kind === 'class' ? '' : ' hidden') + '><span>Your first name</span><input name="name" maxlength="30" autocomplete="off" autocapitalize="words" spellcheck="false"></label>' +
+        '<label class="field" id="pinBox"' + (kind === 'pin' ? '' : ' hidden') + '><span>PIN</span><input name="pin" class="codein" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 digits"></label>' +
         '<p id="signInMsg" class="voice-status" role="alert"></p>' +
-        '<button class="btn primary big block" type="submit">Open my practice ' + ICON.arrow + '</button></form>' +
-      '<p class="hint">No code yet, or forgot your PIN? Ask your parent or teacher. They can give you a new PIN.</p>' +
+        '<button class="btn primary big block" type="submit" id="codeGo">' + (kind === 'pin' ? 'Open my practice ' : 'Join my class ') + ICON.arrow + '</button></form>' +
+      '<p class="hint">A class code has 5 letters and numbers. A code just for you has 6, and comes with a 4-digit PIN.</p>' +
+      '<p class="hint">No code, or forgot your PIN? Ask your teacher or parent.</p>' +
       (MODE === 'guest' ? '<p class="hint">Just looking? <a href="#/demo">Try the demo</a> with sample students.</p>' : '') +
     '</section></div>';
+  }
+  function viewCode() {
+    if (MODE === 'student' || PEEK) { location.replace('#/student'); return null; }
+    return viewStudentSignIn();
+  }
+  /* joining a class with its code and a first name */
+  function classJoin(f, code) {
+    var msg = function (t) { var m = document.getElementById('signInMsg'); if (m) m.textContent = t; };
+    var name = String(f.elements.name.value || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    if (!/[A-Za-z\u00C0-\uFFFF]/.test(name)) { msg('Type your first name.'); f.elements.name.focus(); return; }
+    name = name.replace(/(^|[\s-])(\S)/g, function (m, a, b) { return a + b.toUpperCase(); });
+    if (MODE === 'guest' || MODE === 'adult') {
+      formBusy(f, true, 'signInMsg', '');
+      api('POST', '/api/join', { code: code, name: name }).then(function (j) {
+        if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/student'); return; }
+        formBusy(f, false, 'signInMsg', j.error || 'That didn’t work. Try again.');
+        (j.taken ? f.elements.name : f.elements.code).focus();
+      }, function () { formBusy(f, false, 'signInMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
+      return;
+    }
+    /* the demo: its classes are in this browser */
+    var g = state.groups.filter(function (x) { return x.join === code; })[0];
+    if (!g) { msg('That class code doesn’t work. Check it with your teacher and try again.'); f.elements.code.focus(); return; }
+    if (groupStudents(g).some(function (x) { return x.name.trim().toLowerCase() === name.toLowerCase(); })) {
+      msg('Someone in this class already joined as ' + name + '. If that’s you, ask your teacher for your access code and PIN. If it’s someone else, add the first letter of your last name, like “' + name + ' R.”');
+      f.elements.name.focus(); return;
+    }
+    var id = newStudent(name, classLevelOf(g));
+    g.students.push(id);
+    g.assigned.forEach(function (x) { addAssign(state, id, x, 'teacher', g.id); });
+    g.optional.forEach(function (x) { addAssign(state, id, x, 'teacher', g.id, true); });
+    state.active = id; joinCode = ''; sessionDone = []; save(); go('#/student');
   }
   function scenarioRow(st, s) {
     var done = isDone(st.id, s.id), e = assignEntry(st.id, s.id), started = isStarted(st.id, s.id);
@@ -1189,7 +1268,8 @@
       '<section class="me">' + ringAvatar(st, 'xl', pct, done.length + ' of ' + total + ' practices done') +
         '<div class="me-main"><p class="eyebrow">' + gradeText(st) + '</p><h1>' + lets('Let’s practice, ' + esc(first(st.name)) + '.') + '</h1>' +
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
-        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>' : '') + '</div>' +
+        '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>'
+          : MODE === 'adult' && !PEEK ? '<button type="button" class="btn small quiet" data-act="switch-student">Back to the ' + (WHO.role === 'teacher' ? 'teacher' : 'parent') + ' view</button>' : '') + '</div>' +
       '</section>' + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
@@ -1586,24 +1666,34 @@
     return 'Last practiced ' + fmtDate(t[t.length - 1].at).toLowerCase();
   }
   function viewParent() {
+    var kids = family(), ja = justAdded && student(justAdded), jn = ja ? esc(first(ja.name)) : '';
+    var addForm = planLock() ? lockedAdd('panel add', 'h2') : '<form class="panel add' + (kids.length ? '' : ' first-add') + '" id="addStudentForm"><h2>' + (kids.length ? 'Add a student' : 'Add your child to get started') + '</h2><p class="hint">' +
+        (kids.length ? 'Creates a profile for your student.' : 'Type their name and pick how they read. Then tap “Start” and hand them the device.') +
+        ' The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
+        '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
+        '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
+        voiceField('newVoice', '') +
+        '<div class="actions"><button class="btn primary" type="submit">Add ' + (kids.length ? 'student' : 'my child') + '</button></div></form>';
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '<a class="btn small ghost" href="#/library">Browse the full library</a></div>' +
-      '<section class="phead"><p class="eyebrow">Parent view</p><h1>Your students</h1><p class="lede">Assign practice to a student, or open their profile to see what they’ve practiced, what they chose, and what they wrote.</p></section>' +
+      '<section class="phead"><p class="eyebrow">Parent view</p><h1>' + (kids.length ? 'Your students' : 'Welcome') + '</h1><p class="lede">' + (kids.length ? 'Tap “Start” to practice on this device, assign practice, or open a profile to see what they’ve practiced, what they chose, and what they wrote.' : 'Add your child, then start their first practice right here on this device.') + '</p></section>' +
       (planLock() ? planPanel('add students, assign Labs and see their progress') : '') +
-      '<div class="kids">' + family().map(function (s) {
+      (ja ? '<section class="panel ready">' + avatar(ja, 'xl') + '<div class="ready-main"><h2>' + jn + ' is ready to practice</h2>' +
+        '<p>' + (assignedTo(ja.id).length ? 'We added ' + plural(assignedTo(ja.id).length, 'starter practice') + '. You can change them any time on ' + jn + '’s profile.' : 'Assign a practice on ' + jn + '’s profile, then start.') + '</p>' +
+        '<button type="button" class="btn sun big" data-act="open-as" data-sid="' + ja.id + '">Start as ' + jn + ' ' + ICON.arrow + '</button>' +
+        '<p class="hint">Practicing on another device? ' + jn + '’s own code and PIN are on <a href="#/parent/' + ja.id + '">' + jn + '’s profile</a>.</p></div></section>' : '') +
+      (kids.length ? '' : addForm) +
+      '<div class="kids">' + kids.map(function (s) {
         var done = doneList(s.id).length, w = waiting(s.id).length, total = scopeCount(s.id), pct = total ? Math.round(done / total * 100) : 0;
         return '<article class="kid">' + ringAvatar(s, 'xl', pct, done + ' of ' + total + ' practices done') +
           '<div class="kid-main"><h2><a href="#/parent/' + s.id + '">' + esc(s.name) + '</a></h2><p class="kid-grade">' + gradeText(s) + '</p>' +
             '<p class="kid-stats"><strong>' + done + '</strong> ' + (done === 1 ? 'practice' : 'practices') + ' done' + (w ? ' · ' + w + ' assigned and waiting' : '') + '</p>' +
             '<p class="kid-last">' + lastPracticed(s.id) + '</p></div>' +
-          '<div class="kid-acts">' + (planLock() ? '' : '<a class="btn small primary" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>') +
-            '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile ' + ICON.arrow + '</a></div></article>';
+          '<div class="kid-acts"><button type="button" class="btn small primary" data-act="open-as" data-sid="' + s.id + '">Start as ' + esc(first(s.name)) + ' ' + ICON.arrow + '</button>' +
+            (planLock() ? '' : '<a class="btn small ghost" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>') +
+            '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile</a></div></article>';
       }).join('') + '</div>' +
-      (planLock() ? lockedAdd('panel add', 'h2') : '<form class="panel add" id="addStudentForm"><h2>Add a student</h2><p class="hint">Creates a profile for your student. The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
-        '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
-        '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
-        voiceField('newVoice', '') +
-        '<div class="actions"><button class="btn primary" type="submit">Add student</button></div></form>') +
+      (kids.length ? addForm : '') +
     '</div>';
   }
   function historyItem(st, s, tag) {
@@ -1738,7 +1828,9 @@
     return '<div class="page narrow"><section class="panel center signin acct-page">' +
       '<p class="eyebrow">' + (who === 'teacher' ? 'Teachers' : who === 'parent' ? 'Parents' : 'Parents and teachers') + '</p>' +
       '<h1>' + (up ? 'Create your account' : 'Log in') + '</h1>' +
-      '<p class="lede">' + (up ? 'Add your students, assign practice and follow their progress from any device. Students sign in with an access code and PIN you give them. They don’t need an email address.'
+      '<p class="lede">' + (up ? (who === 'teacher' ? 'Your class is ready as soon as you sign up, with a class code. Students type the code and their first name to join. They don’t need an email address.'
+          : who === 'parent' ? 'Add your child’s name, then start practicing together on this device. Your child doesn’t need an email address.'
+          : 'Add your students, assign practice and follow their progress from any device. Students sign in with an access code and PIN you give them. They don’t need an email address.')
         : 'Log in to see your students and classes, on any device.') + '</p>' +
       (function () {
         var wp = wantPlan();
@@ -1757,7 +1849,7 @@
         (up ? '<p class="hint">At least 8 characters.</p>' : '') +
         '<p id="acctMsg" class="voice-status" role="alert"></p>' +
         '<button class="btn primary big block" type="submit">' + (up ? 'Create account ' : 'Log in ') + ICON.arrow + '</button></form>' +
-      '<p class="hint">' + (up ? 'Already have an account? <a href="#/login">Log in</a>' : 'New to ChoiceLabs? <a href="#/signup">Create an account</a>') + '</p>' +
+      '<p class="hint">' + (up ? 'Already have an account? <a href="#/login">Log in</a>' : 'New to ChoiceLabs? <a href="#/signup' + (who ? '/' + who : '') + '">Create an account</a>') + '</p>' +
       (up ? '' : '<p class="hint">Forgot your password?' + help + '</p>') +
       '<div class="demo-box"><h2>Just looking?</h2><p>Try the demo: sample students, a sample class and every scenario. No account needed. It’s saved only in this browser.</p>' +
         (MODE === 'demo' ? '<a class="btn ghost" href="#/">Back to the demo</a>' : '<a class="btn ghost" href="#/demo">Try the demo</a>') + '</div>' +
@@ -1784,7 +1876,8 @@
         return '<article class="kid gcard"><div class="kid-main"><p class="eyebrow">' + esc(g.kind) + '</p><h2><a href="#/teacher/g/' + g.id + '">' + esc(g.name) + '</a></h2>' +
           '<div class="stack">' + k.students.slice(0, 6).map(function (s) { return avatar(s, 'md'); }).join('') + '<span>' + plural(k.students.length, 'student') + '</span></div>' +
           '<div class="meter" role="img" aria-label="' + k.done + ' of ' + k.total + ' assigned practices done"><i style="width:' + k.pct + '%"></i></div>' +
-          '<p class="kid-stats">' + (k.ids.length ? '<strong>' + k.done + '</strong> of ' + k.total + ' assigned practices done' : 'Nothing assigned yet') + '</p></div>' +
+          '<p class="kid-stats">' + (k.ids.length ? '<strong>' + k.done + '</strong> of ' + k.total + ' assigned practices done' : 'Nothing assigned yet') + '</p>' +
+          '<p class="kid-code">Class code <strong>' + (classCode(g) || '…') + '</strong> · <a href="#/teacher/board/' + g.id + '">Show on board</a></p></div>' +
           '<div class="kid-acts">' + (planLock() ? '' : '<a class="btn small primary" data-act="assign-for" href="#/teacher/g/' + g.id + '" aria-label="Assign practice to everyone in ' + esc(g.name) + '">' + ICON.plus + ' Assign practice</a>') +
             '<a class="btn small ghost" href="#/teacher/g/' + g.id + '" aria-label="Open ' + esc(g.name) + '">Open ' + ICON.arrow + '</a></div></article>';
       }).join('') + '</div>' : '<p class="empty">No classes or groups yet. Add one below to get started.</p>') +
@@ -1815,6 +1908,104 @@
         return '<li><div class="cbar-top"><span>' + esc(c.label) + '</span>' + tone(c.kind) + '</div><div class="cbar"><i class="tone-' + c.kind + '" style="width:' + (k / n * 100) + '%"></i></div><span class="cbar-n">' + plural(k, 'student') + '</span></li>';
       }).join('') + '</ul><p class="talk"><strong>Discuss as a class:</strong> ' + esc(s.talk) + '</p>' : '<p class="empty">No one has finished this one yet.</p>') +
     '</article>';
+  }
+  /* ───────── class codes: students join with a code and their first name ───────── */
+  function classCode(g) {
+    if (MODE === 'adult') {
+      if (classCodes[g.id]) return classCodes[g.id];
+      if (!classCodes['?' + g.id]) {
+        classCodes['?' + g.id] = 1;
+        api('POST', '/api/classes/' + encodeURIComponent(g.id) + '/code', {}).then(function (j) {
+          if (j.status === 200 && j.code) { classCodes[g.id] = j.code; softRender(); return; }
+          setTimeout(function () { delete classCodes['?' + g.id]; softRender(); }, 3000); /* a new class is still saving */
+        }, function () { setTimeout(function () { delete classCodes['?' + g.id]; }, 5000); });
+      }
+      return '';
+    }
+    if (!g.join) { g.join = newClassCode(state); save(); }
+    return g.join;
+  }
+  /* draw the page again, unless someone is typing on it or in a practice */
+  function softRender() {
+    var ae = document.activeElement;
+    if (play || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) return;
+    render(true);
+  }
+  function siteHost() { return location.host || 'ChoiceLabs'; }
+  function joinLink(c) { return location.href.split('#')[0].split('?')[0] + '#/join/' + c; }
+  function codeBoxes(c, cls) { return '<p class="join-code' + (cls || '') + '" aria-label="Class code ' + c.split('').join(' ') + '">' + c.split('').map(function (ch) { return '<b>' + ch + '</b>'; }).join('') + '</p>'; }
+  /* the grade level students who join a class start at: the class's own setting, else what most of the class uses */
+  function classLevelOf(g) {
+    if (g.level && D.levels.some(function (l) { return l.id === g.level; })) return g.level;
+    var n = {}, best = 'middle', top = 0;
+    groupStudents(g).forEach(function (s) { var l = levelOf(s); n[l] = (n[l] || 0) + 1; if (n[l] > top) { top = n[l]; best = l; } });
+    return best;
+  }
+  function joinedList(g) {
+    var sts = groupStudents(g).slice().sort(function (a, b) { return String(b.joined || '').localeCompare(String(a.joined || '')); });
+    if (!sts.length) return '<p class="joined-none">No one has joined yet. Names show up here as students join.</p>';
+    var fresh = Date.now() - 15 * 60000;
+    return '<ul class="joined">' + sts.map(function (s) { return '<li' + (Date.parse(s.joined) > fresh ? ' class="is-new"' : '') + '>' + avatar(s, 'sm') + '<span>' + esc(s.name) + '</span></li>'; }).join('') + '</ul>';
+  }
+  function codePanel(g) {
+    var c = classCode(g), n = g.students.length, cls = g.kind === 'Class' ? 'class' : 'group';
+    return '<section class="panel joinpanel" id="joinPanel"><div class="join-main">' +
+        '<p class="eyebrow">Students join with a code</p>' +
+        '<h2>' + (n ? 'Class code' : 'Get your students in') + '</h2>' +
+        (c ? codeBoxes(c) : '<p class="join-code is-wait">Making your class code…</p>') +
+        '<ol class="join-steps"><li>Students go to <strong>' + esc(siteHost()) + '</strong></li><li>They tap <strong>I have a code</strong></li><li>They type <strong>' + (c || 'the code') + '</strong> and their first name. No email, no password.</li></ol>' +
+        '<div class="actions"><a class="btn primary" href="#/teacher/board/' + g.id + '">Show on board</a>' +
+          '<a class="btn ghost" href="#/teacher/board/' + g.id + '/print">Print</a>' +
+          '<a class="btn ghost" href="#/peek/' + g.id + '" target="_blank" rel="noopener">See what students see</a></div>' +
+        '<label class="field join-level"><span>Students who join start at</span><select id="classLevel" data-g="' + g.id + '">' + levelOptions(classLevelOf(g)) + '</select></label>' +
+      '</div>' +
+      (c ? '<div class="join-qr">' + CRQR.svg(joinLink(c), { label: 'QR code to join ' + g.name }) + '<p>Or scan to join</p></div>' : '') +
+      '<div class="join-who"><h3>' + (n ? plural(n, 'student') + ' in this ' + cls : 'Who has joined') + '</h3>' + joinedList(g) + '</div>' +
+    '</section>';
+  }
+  /* the class code, large enough to read from the back of the room, and the names as students join */
+  function viewBoard(gid) {
+    var g = group(gid);
+    if (!g) { go('#/teacher'); return null; }
+    var c = classCode(g), t = state.teacher && state.teacher.name;
+    return '<div class="page board">' +
+      '<div class="ptop no-print">' + backBtn('#/teacher/g/' + g.id, 'Back to ' + esc(g.name)) + '<button type="button" class="btn small ghost" data-act="print">Print</button></div>' +
+      '<section class="board-card"><p class="board-kicker">Join ' + esc(g.name) + (t ? ' · ' + esc(t) : '') + '</p>' +
+        '<div class="board-grid"><div class="board-main">' +
+          '<ol class="board-steps"><li>Go to <strong>' + esc(siteHost()) + '</strong></li><li>Tap <strong>I have a code</strong></li><li>Type this code and your first name</li></ol>' +
+          (c ? codeBoxes(c, ' huge') : '<p class="join-code is-wait">Making your class code…</p>') +
+        '</div>' +
+        (c ? '<div class="board-qr">' + CRQR.svg(joinLink(c), { label: 'QR code to join ' + g.name }) + '<p>Or scan with a tablet or phone camera</p></div>' : '') +
+      '</div></section>' +
+      '<section class="board-joined no-print"><h2>' + plural(g.students.length, 'student') + ' joined</h2>' + joinedList(g) + '</section>' +
+    '</div>';
+  }
+  /* while a class page or its board is open, students who join show up within a few seconds */
+  function pollClass(r) {
+    clearTimeout(pollTimer); pollTimer = 0;
+    if (MODE !== 'adult' || PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board')) return;
+    pollTimer = setTimeout(function () {
+      if (document.visibilityState === 'hidden' || sync.busy || sync.timer) { pollClass(route()); return; }
+      api('GET', '/api/state').then(function (j) {
+        var now = route(), ae = document.activeElement;
+        if (j.status !== 200 || sync.busy || sync.timer || j.version === sync.version || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) { pollClass(now); return; }
+        state = fromServer(j); render(true);
+      }, function () { pollClass(route()); });
+    }, 4000);
+  }
+  /* "See what students see" opens this page in a new tab: a student in that class, with what the class
+     has assigned. Nothing in that tab is saved. */
+  function startPeek() {
+    var gid = '';
+    try { gid = sessionStorage.getItem('choiceLab.peek') || ''; } catch (e) { /* no storage */ }
+    var g = gid && state && MODE !== 'student' && MODE !== 'guest' ? group(gid) : null;
+    if (!g) return;
+    PEEK = g;
+    state.students.push({ id: 'peek', name: 'Student', level: classLevelOf(g), look: A.preset(3), joined: new Date().toISOString() });
+    state.assigned.peek = g.assigned.map(function (id) { return { id: id, by: 'teacher', g: g.id }; })
+      .concat(g.optional.map(function (id) { return { id: id, by: 'teacher', g: g.id, opt: true }; }));
+    state.progress.peek = {};
+    state.active = 'peek';
   }
   function viewTeacherGroup(gid) {
     var g = group(gid);
@@ -1853,6 +2044,7 @@
         '<p class="profile-meta">' + plural(sts.length, 'student') + ' · ' + plural(k.ids.length, 'practice') + ' assigned to everyone' + (optIds.length ? ' · ' + optIds.length + ' optional' : '') + '</p>' +
         (L ? '' : '<div class="profile-actions"><button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to everyone</button></div>') + '</div>' +
         '<div class="stack big">' + sts.slice(0, 7).map(function (s) { return avatar(s, 'lg'); }).join('') + '</div></section>' +
+      codePanel(g) +
       (L ? planPanel('add students to ' + esc(g.name) + ', assign Labs and see how the ' + cls + ' is choosing') : '<section class="stats three">' +
         '<div class="stat lead"><strong>' + k.done + '<small>/' + k.total + '</small></strong><span>Assigned practices completed</span><span class="donut" style="--p:' + k.pct + '" aria-hidden="true"></span></div>' +
         '<div class="stat"><strong>' + k.ids.length + '</strong><span>Scenarios assigned to this ' + cls + '</span></div>' +
@@ -1871,6 +2063,8 @@
           '<button class="btn primary" type="submit">Add student</button></div></form>') + '</section>' +
       (L ? '' : '<section class="panel"><div class="block-head"><h2>How the ' + cls + ' is choosing</h2><p>' + (k.ids.length ? 'Bars count each student’s <em>first</em> pick. Open a student to see who chose what.' : 'Assign a scenario and results will show up here.') + '</p></div>' +
         (k.ids.length ? '<div class="insights">' + k.ids.map(function (id) { return insight(D.scenario(id), sts); }).join('') + '</div>' : '<p class="empty">Nothing is assigned to this ' + cls + ' yet.</p>') + '</section>') +
+      (MODE === 'adult' && WHO && WHO.sample ? '<p class="page-end sample-tools"><button type="button" class="btn small ghost" data-act="sample-fill" data-g="' + g.id + '">Fill with 30 sample students</button>' +
+        (state.students.some(function (s) { return s.sample; }) ? ' <button type="button" class="btn small quiet" data-act="sample-clear">Remove sample students</button>' : '') + '</p>' : '') +
       '<p class="page-end"><button type="button" class="linklike danger" data-act="gdelete" data-g="' + g.id + '">Delete ' + esc(g.name) + '</button></p>' +
     '</div>';
   }
@@ -2223,7 +2417,35 @@
       case 'demo-exit': exitDemo(); break;
       case 'switch-student':
         if (MODE === 'student') { logout(); break; }
-        state.active = null; save(); sessionDone = []; render();
+        state.active = null; save(); sessionDone = [];
+        if (MODE === 'adult') go(WHO.role === 'teacher' ? '#/teacher' : '#/parent'); else render();
+        break;
+      case 'print': window.print(); break;
+      case 'peek-exit':
+        try { sessionStorage.removeItem('choiceLab.peek'); } catch (e) { /* no storage */ }
+        leave(PEEK ? '#/teacher/g/' + PEEK.id : '#/teacher');
+        break;
+      case 'sample-fill':
+        if (sync.busy || sync.timer) { syncNote('saving'); return; }
+        el.disabled = true;
+        api('POST', '/api/classes/' + encodeURIComponent(el.getAttribute('data-g')) + '/sample', { n: 30 }).then(function (j) {
+          if (j.status !== 200) { el.disabled = false; syncNote('error', j.error); return; }
+          state = fromServer(j); render(true); syncNote('saved');
+        }, function () { el.disabled = false; syncNote('offline'); });
+        break;
+      case 'sample-clear':
+        var gone = state.students.filter(function (x) { return x.sample; }).map(function (x) { return x.id; });
+        if (!gone.length) return;
+        ask({
+          title: 'Remove the ' + gone.length + ' sample students?', body: 'Their sample practice goes with them. Real students stay.', ok: 'Remove',
+          then: function () {
+            state.students = state.students.filter(function (x) { return !x.sample; });
+            state.groups.forEach(function (g) { g.students = g.students.filter(function (id) { return gone.indexOf(id) < 0; }); });
+            state.family = state.family.filter(function (id) { return gone.indexOf(id) < 0; });
+            gone.forEach(function (id) { delete state.assigned[id]; delete state.progress[id]; });
+            save(); render(true);
+          }
+        });
         break;
       case 'preset':
         var pf = document.getElementById('profileForm'); if (!pf || !draft) return;
@@ -2316,6 +2538,7 @@
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.id === 'previewLevel') { previewLevel = t.value; render(true); return; }
+    if (t.id === 'classLevel') { var clg = group(t.getAttribute('data-g')); if (clg) { clg.level = t.value; save(); } return; }
     if (t.id === 'setLevel') {
       var ls = student(t.getAttribute('data-sid'));
       if (ls) { ls.level = t.value; save(); keepPlace(t, '#setLevel', 'settings'); }
@@ -2348,6 +2571,15 @@
   });
   /* the reflection: count words as the student types, and unlock Finish at ten */
   document.addEventListener('input', function (e) {
+    if (e.target.id === 'codeIn') {
+      /* the code page asks for a first name (class code) or a PIN (a student's own code) as soon as it can tell which */
+      joinCode = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      var ck = codeKind(joinCode), nb = document.getElementById('nameBox'), pb = document.getElementById('pinBox'), gb = document.getElementById('codeGo');
+      if (nb) nb.hidden = ck !== 'class';
+      if (pb) pb.hidden = ck !== 'pin';
+      if (gb) gb.innerHTML = (ck === 'pin' ? 'Open my practice ' : 'Join my class ') + ICON.arrow;
+      return;
+    }
     if (e.target.id === 'libFind') { libFind = e.target.value.slice(0, 60); var lf = document.getElementById('libFound'); if (lf) lf.innerHTML = libFound(); return; }
     if (e.target.id !== 'reflectText' || !play) return;
     play.note = e.target.value;
@@ -2356,7 +2588,12 @@
   document.addEventListener('submit', function (e) {
     var f = e.target;
     e.preventDefault();
-    if (f.id === 'signInForm' && MODE === 'guest') { studentLogin(f); return; }
+    if (f.id === 'signInForm') {
+      var ck = codeKind(f.elements.code.value);
+      if (!ck) { document.getElementById('signInMsg').textContent = 'Check your code: a class code has 5 letters and numbers, and a code just for you has 6.'; f.elements.code.focus(); return; }
+      if (ck === 'class') { classJoin(f, f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); return; }
+    }
+    if (f.id === 'signInForm' && (MODE === 'guest' || MODE === 'adult')) { studentLogin(f); return; }
     if (f.id === 'loginForm' || f.id === 'signupForm') { adultLogin(f); return; }
     if (f.id === 'signInForm') {
       var code = f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin = f.elements.pin.value.trim();
@@ -2388,7 +2625,10 @@
       var nm = f.elements.name.value.trim(); if (!nm) { f.elements.name.focus(); return; }
       var id = newStudent(nm, f.elements.level.value, f.elements.voice.value);
       state.family.push(id);
-      save(); go('#/parent/' + id); return;
+      /* two starter practices, so "Start" has something to open straight away */
+      if (!assignedTo(id).length) D.featured.forEach(function (x) { if (D.scenario(x)) addAssign(state, id, x, 'parent'); });
+      justAdded = id;
+      save(); go('#/parent'); return;
     }
     if (f.id === 'teacherForm') {
       var tn = f.elements.name.value.trim(); if (!tn) { f.elements.name.focus(); return; }
@@ -2425,7 +2665,7 @@
   window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); if (live() && (sync.timer || sync.busy)) flush(true); });
   /* save before the page is hidden; when it comes back, pick up changes made on other devices */
   document.addEventListener('visibilitychange', function () {
-    if (!live()) return;
+    if (!live() || PEEK) return;
     if (document.visibilityState === 'hidden') { flush(true); return; }
     if (sync.busy || sync.timer || play) return;
     var ae = document.activeElement;
@@ -2491,6 +2731,11 @@
   /* start: find out whether ChoiceLabs is running on its server, and who is signed in */
   function boot() {
     var started = false, demo = false;
+    var pk = /^#\/peek\/(\w+)/.exec(location.hash);
+    if (pk) {
+      try { sessionStorage.setItem('choiceLab.peek', pk[1]); } catch (e) { /* no storage */ }
+      history.replaceState(null, '', location.pathname + location.search + '#/student');
+    }
     try { demo = localStorage.getItem(DEMO_KEY) === '1'; } catch (e) { /* no storage */ }
     function begin(mode) {
       if (started) return;
@@ -2500,6 +2745,7 @@
       if (!live()) state = mode === 'guest' ? migrate(emptyState()) : load();
       if (mode === 'static' || mode === 'demo') save(); /* keeps freshly made access codes and PINs the same on the next visit */
       if (MODE === 'student') sync.me = JSON.stringify(meOf());
+      startPeek();
       paintAccount(); paintTheme(); render();
     }
     if (location.protocol === 'file:' || !window.fetch) { begin('static'); return; }

@@ -17,6 +17,7 @@ const content = require('./content');
 const A = require('./auth');
 const billing = require('./billing');
 const mail = require('./email');
+const C = require('./classes');
 
 const ROOT = path.resolve(__dirname, '..');
 /* for trying it on your own computer: node server/index.js --port 8780 --memory */
@@ -103,8 +104,11 @@ const adultOnly = h(async (req, res, next) => { const w = await who(req); if (!w
 const studentOnly = h(async (req, res, next) => { const w = await who(req); if (!w || !w.sid) return fail(res, 401, 'Please sign in.'); next(); });
 
 /* ───────── workspace documents ───────── */
-function emptyDoc(name) {
-  return { v: 1, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], assigned: {}, teacher: { name: name, role: 'Teacher' } };
+function emptyDoc(name, role) {
+  const d = { v: 1, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], assigned: {}, teacher: { name: name, role: 'Teacher' } };
+  /* a teacher starts with a class, ready for students to join with its code */
+  if (role === 'teacher') { d.groups.push({ id: 'g1', name: 'My class', kind: 'Class', students: [], assigned: C.STARTERS.slice(), optional: [] }); d.nextGroup = 2; }
+  return d;
 }
 /* what a saved workspace has to look like; returns a reason when it doesn't */
 function badDoc(d) {
@@ -167,6 +171,7 @@ const signupLimit = A.limiter(10, 60 * 60000);
 const pinLimit = A.limiter(120, LOCK_MIN * 60000); /* a whole classroom can share one address */
 const enquiryLimit = A.limiter(5, 60 * 60000);
 const forgotLimit = A.limiter(10, 60 * 60000);
+const joinLimit = A.limiter(120, LOCK_MIN * 60000); /* a whole class joins from one address */
 const resetLimit = A.limiter(30, LOCK_MIN * 60000);
 const RESET_MIN = 60;
 
@@ -182,7 +187,7 @@ app.get('/api/me', h(async (req, res) => {
     const me = st.doc.students[0] || {};
     return res.json({ db: true, pay: [], who: { type: 'student', sid: w.sid, name: me.name || '' } });
   }
-  res.json({ db: true, pay, planRequired: planRequiredNow, mail: mail.on(), who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.billing.paid, billing: w.billing } });
+  res.json({ db: true, pay, planRequired: planRequiredNow, mail: mail.on(), who: { type: 'adult', name: w.name, email: w.email, role: w.role, paid: w.billing.paid, billing: w.billing, sample: C.sampleAllowed(w.email) } });
 }));
 
 app.post('/api/signup', needDb, h(async (req, res) => {
@@ -196,12 +201,13 @@ app.post('/api/signup', needDb, h(async (req, res) => {
   const id = await db.tx(async q => {
     const r = await q('insert into accounts (email, name, role, password_hash, last_login_at) values ($1, $2, $3, $4, now()) on conflict (email) do nothing returning id', [email, name, role, hashed]);
     if (!r.length) return null;
-    await q('insert into workspaces (account_id, doc) values ($1, $2::jsonb)', [r[0].id, JSON.stringify(emptyDoc(name))]);
+    await q('insert into workspaces (account_id, doc) values ($1, $2::jsonb)', [r[0].id, JSON.stringify(emptyDoc(name, role))]);
+    if (role === 'teacher') await C.codeFor(q, r[0].id, 'g1');
     return r[0].id;
   });
   if (!id) return fail(res, 409, 'There is already an account with that email. Log in instead.');
   await startSession(req, res, id, null);
-  res.json({ ok: true, role });
+  res.json(Object.assign({ ok: true, role }, role === 'teacher' ? { gid: 'g1' } : {}));
 }));
 
 app.post('/api/login', needDb, h(async (req, res) => {
@@ -286,6 +292,9 @@ app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
         if (!code) throw new Error('Could not make an access code.');
         st.code = codes[st.id] = code; pins[st.id] = pin;
       }
+      /* a class that was deleted takes its class code with it */
+      const gids = saved.groups.map(g => g && g.id).filter(Boolean);
+      await q('delete from class_codes where account_id = $1 and not (gid = any($2::text[]))', [w.accountId, gids]);
       const keep = saved.students.map(s => s.id), gone = Object.keys(have).filter(sid => keep.indexOf(sid) < 0);
       if (gone.length) {
         await q('delete from sessions where account_id = $1 and sid = any($2::text[])', [w.accountId, gone]);
@@ -400,6 +409,75 @@ app.post('/api/students/:sid/pin', needDb, adultOnly, h(async (req, res) => {
   if (!r.length) return fail(res, 404, 'Still saving this student. Try again in a moment.');
   await db.q('delete from sessions where account_id = $1 and sid = $2', [w.accountId, sid]);
   res.json({ pin });
+}));
+
+/* ───────── classes students join with a code ───────── */
+/* a teacher's class code (made the first time it is shown) */
+app.post('/api/classes/:gid/code', needDb, adultOnly, h(async (req, res) => {
+  const w = req._who, gid = String(req.params.gid);
+  const doc = (await db.q('select doc from workspaces where account_id = $1', [w.accountId]))[0].doc;
+  if (!(doc.groups || []).some(g => g && g.id === gid)) return fail(res, 404, 'Still saving this class. Try again in a moment.');
+  res.json({ code: await C.codeFor(db.q, w.accountId, gid) });
+}));
+
+/* a student joins a class: its code and their first name. No email, no PIN: they are signed in on
+   this device, and their teacher sees them on the class page. */
+app.post('/api/join', needDb, h(async (req, res) => {
+  if (!joinLimit(req.ip)) return fail(res, 429, 'Too many tries from this device. Wait ' + LOCK_MIN + ' minutes, or ask your teacher.');
+  const code = str((req.body || {}).code, 12).toUpperCase().replace(/[^A-Z0-9]/g, ''), name = C.cleanName((req.body || {}).name);
+  const nope = 'That class code doesn’t work. Check it with your teacher and try again.';
+  if (!C.CLASS_CODE.test(code)) return fail(res, 400, nope);
+  if (!/\p{L}/u.test(name)) return fail(res, 400, 'Please type your first name.');
+  const cc = (await db.q('select account_id, gid from class_codes where code = $1', [code]))[0];
+  if (!cc) return fail(res, 404, nope);
+  const acct = (await db.q('select * from accounts where id = $1', [cc.account_id]))[0];
+  const bill = billing.summary(acct);
+  if (planRequired() && !bill.paid) return fail(res, 403, 'This class isn’t open yet. Ask your teacher.');
+  const out = await db.tx(async q => {
+    const cur = (await q('select doc, version from workspaces where account_id = $1 for update', [cc.account_id]))[0];
+    const doc = cur.doc, g = (doc.groups || []).find(x => x && x.id === cc.gid);
+    if (!g) return { gone: true };
+    g.students = g.students || []; doc.assigned = doc.assigned || {};
+    const inClass = g.students.map(sid => doc.students.find(s => s.id === sid)).filter(Boolean);
+    if (inClass.some(s => s.name.trim().toLowerCase() === name.toLowerCase())) return { taken: true };
+    if (bill.limit && doc.students.length >= bill.limit) return { full: true };
+    if (doc.students.length >= 600) return { full: true };
+    const sid = C.nextSid(doc);
+    doc.students.push({ id: sid, name, level: C.classLevel(doc, g), avatar: doc.students.length % 12, joined: new Date().toISOString(), joinedWithCode: true });
+    C.enroll(doc, g, sid);
+    const codes = await C.addRows(q, cc.account_id, [sid]);
+    doc.students[doc.students.length - 1].code = codes[sid];
+    await q('update workspaces set doc = $2::jsonb, version = $3, updated_at = now() where account_id = $1', [cc.account_id, JSON.stringify(doc), cur.version + 1]);
+    return { sid, className: g.name };
+  });
+  if (out.gone) return fail(res, 404, nope);
+  if (out.taken) return res.status(409).json({ error: 'Someone in this class already joined as ' + name + '. If that’s you, ask your teacher for your access code and PIN. If it’s someone else, add the first letter of your last name, like “' + name + ' ' + 'R.”', taken: true });
+  if (out.full) return fail(res, 403, 'This class is full. Ask your teacher.');
+  await startSession(req, res, cc.account_id, out.sid);
+  res.json({ ok: true, className: out.className });
+}));
+
+/* the sample class: fills a class with 30 sample students and their practice, for trying the teacher
+   view. Only for accounts listed in the SAMPLE_STUDENTS variable (none unless it is set). */
+app.post('/api/classes/:gid/sample', needDb, adultOnly, h(async (req, res) => {
+  const w = req._who, gid = String(req.params.gid);
+  if (!C.sampleAllowed(w.email)) return fail(res, 404, 'Not found.');
+  const byId = {};
+  content.readFiles().forEach(r => { byId[r.id] = r.data; });
+  const out = await db.tx(async q => {
+    const cur = (await q('select doc, version from workspaces where account_id = $1 for update', [w.accountId]))[0];
+    const doc = cur.doc, g = (doc.groups || []).find(x => x && x.id === gid);
+    if (!g) return null;
+    doc.assigned = doc.assigned || {};
+    const add = C.sampleStudents(doc, g, Math.max(1, Math.min(40, Number((req.body || {}).n) || 30)), id => byId[id]);
+    const codes = await C.addRows(q, w.accountId, add.sids);
+    doc.students.forEach(s => { if (codes[s.id]) s.code = codes[s.id]; });
+    for (const sid of add.sids) await q('update students set progress = $3::jsonb where account_id = $1 and sid = $2', [w.accountId, sid, JSON.stringify(add.progress[sid])]);
+    await q('update workspaces set doc = $2::jsonb, version = $3, updated_at = now() where account_id = $1', [w.accountId, JSON.stringify(doc), cur.version + 1]);
+    return add.sids.length;
+  });
+  if (out == null) return fail(res, 404, 'Still saving this class. Try again in a moment.');
+  res.json(Object.assign({ added: out }, await fullState(db.q, w.accountId)));
 }));
 
 app.use('/api', (req, res) => fail(res, 404, 'Not found.'));

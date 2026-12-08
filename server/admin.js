@@ -4,11 +4,14 @@
      npm run admin -- set-plan <email> member      turns on members-only previews for that account (or: free)
      npm run admin -- enquiries                    School Plan enquiries waiting for a reply (add: all)
      npm run admin -- answered <number>            marks an enquiry answered
-     npm run admin -- seed                         saves the scenarios from the content files into the database now */
+     npm run admin -- seed                         saves the scenarios from the content files into the database now
+     npm run admin -- sample-class <email> [n]     adds n sample students (30 if left out), with practice, to that
+                                                   teacher's first class: for showing or trying the teacher view */
 'use strict';
 const DB = require('./db');
 const A = require('./auth');
 const content = require('./content');
+const C = require('./classes');
 
 (async () => {
   const [cmd, email, arg] = process.argv.slice(2);
@@ -50,8 +53,24 @@ const content = require('./content');
   } else if (cmd === 'seed') {
     const s = await content.seed(db);
     console.log('Scenarios in the database: ' + s.total + ' (' + s.added + ' added, ' + s.updated + ' updated)');
+  } else if (cmd === 'sample-class') {
+    const a = await find(), byId = {};
+    content.readFiles().forEach(r => { byId[r.id] = r.data; });
+    const n = await db.tx(async q => {
+      const cur = (await q('select doc, version from workspaces where account_id = $1 for update', [a.id]))[0];
+      const doc = cur.doc, g = (doc.groups || []).find(x => x && x.kind === 'Class') || (doc.groups || [])[0];
+      if (!g) throw new Error(a.email + ' has no class yet.');
+      doc.assigned = doc.assigned || {};
+      const add = C.sampleStudents(doc, g, Math.max(1, Math.min(40, Number(arg) || 30)), id => byId[id]);
+      const codes = await C.addRows(q, a.id, add.sids);
+      doc.students.forEach(s => { if (codes[s.id]) s.code = codes[s.id]; });
+      for (const sid of add.sids) await q('update students set progress = $3::jsonb where account_id = $1 and sid = $2', [a.id, sid, JSON.stringify(add.progress[sid])]);
+      await q('update workspaces set doc = $2::jsonb, version = $3, updated_at = now() where account_id = $1', [a.id, JSON.stringify(doc), cur.version + 1]);
+      return add.sids.length + ' sample students added to ' + g.name;
+    });
+    console.log(n + ' (' + a.email + '). They can be removed from the class page like any student.');
   } else {
-    console.log('Commands: list · reset-password <email> · set-plan <email> member|free · enquiries [all] · answered <number> · stripe-check · seed');
+    console.log('Commands: list · reset-password <email> · set-plan <email> member|free · enquiries [all] · answered <number> · stripe-check · seed · sample-class <email> [n]');
   }
   await db.close();
 })().catch(e => { console.error(e.message); process.exit(1); });

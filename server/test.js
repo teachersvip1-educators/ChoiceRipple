@@ -311,6 +311,63 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.json.who.paid === true && r.json.who.billing.byHand === true, 'an email listed in MEMBER_EMAILS has full access');
     delete process.env.MEMBER_EMAILS;
 
+    /* ───── class codes: students join with a code and their first name ───── */
+    const teach = client(), j1 = client(), j2 = client(), j3 = client();
+    r = await teach('POST', '/api/signup', { name: 'Cole Class', email: 'cole@example.test', password: 'test-pass-1122', role: 'teacher' });
+    ok(r.status === 200 && r.json.role === 'teacher' && r.json.gid === 'g1', 'a new teacher is sent straight to their first class');
+    r = await teach('GET', '/api/state');
+    const tg = (r.json.doc.groups || [])[0];
+    ok(tg && tg.id === 'g1' && tg.kind === 'Class' && tg.assigned.indexOf('joke') >= 0 && tg.assigned.indexOf('newschool') >= 0, 'the first class is made for them, with the two starter practices');
+    r = await teach('POST', '/api/classes/g1/code');
+    const cCode = r.json && r.json.code;
+    ok(r.status === 200 && /^[A-Z2-9]{5}$/.test(cCode), 'the class has a 5-letter class code (' + cCode + ')');
+    r = await teach('POST', '/api/classes/g1/code');
+    ok(r.json.code === cCode, 'asking again gives the same code');
+    r = await teach('POST', '/api/classes/g9/code');
+    ok(r.status === 404, 'a class that is not saved yet has no code');
+    r = await anon('POST', '/api/classes/g1/code');
+    ok(r.status === 401, 'only the teacher can ask for the code');
+    r = await j1('POST', '/api/join', { code: 'ZZZZ', name: 'Ana' });
+    ok(r.status === 400, 'a code of the wrong length is refused');
+    r = await j1('POST', '/api/join', { code: cCode === 'ZZZZZ' ? 'YYYYY' : 'ZZZZZ', name: 'Ana' });
+    ok(r.status === 404 && /doesn’t work/.test(r.json.error), 'an unknown class code is refused');
+    r = await j1('POST', '/api/join', { code: cCode, name: '  12 ' });
+    ok(r.status === 400 && /first name/.test(r.json.error), 'a name with no letters is refused');
+    r = await j1('POST', '/api/join', { code: cCode.toLowerCase(), name: 'ana' });
+    ok(r.status === 200 && r.json.className === tg.name, 'a student joins with the code (any capitals) and their first name');
+    r = await j1('GET', '/api/me');
+    ok(r.json.who && r.json.who.type === 'student', 'and is signed in on that device, with no email or PIN');
+    r = await j1('GET', '/api/state');
+    ok(r.json.doc.students.length === 1 && r.json.doc.students[0].name === 'Ana' && r.json.doc.assigned[r.json.doc.students[0].id].length === tg.assigned.length,
+      'the student sees their own name, capitalized, and the class’s practices');
+    r = await j2('POST', '/api/join', { code: cCode, name: 'ANA' });
+    ok(r.status === 409 && r.json.taken === true, 'a second Ana in the class is asked to add a last initial');
+    r = await j2('POST', '/api/join', { code: cCode, name: 'Ana R' });
+    ok(r.status === 200, 'Ana R joins');
+    r = await teach('GET', '/api/state');
+    const tg2 = r.json.doc.groups[0], joined = tg2.students.map(sid => r.json.doc.students.find(s => s.id === sid));
+    ok(joined.length === 2 && joined.every(s => s && s.joinedWithCode && /^[A-Z2-9]{6}$/.test(s.code)) && r.json.version >= 3,
+      'the teacher sees both students in the class, each with their own access code for another device');
+    /* the sample class is off unless SAMPLE_STUDENTS lists the account */
+    r = await teach('GET', '/api/me');
+    ok(r.json.who.sample === false, 'the sample class tool is hidden by default');
+    r = await teach('POST', '/api/classes/g1/sample', {});
+    ok(r.status === 404, 'and its route does nothing');
+    process.env.SAMPLE_STUDENTS = 'someone@example.test, COLE@example.test';
+    r = await teach('GET', '/api/me');
+    ok(r.json.who.sample === true, 'an account listed in SAMPLE_STUDENTS sees the tool');
+    r = await teach('POST', '/api/classes/g1/sample', { n: 30 });
+    const sampled = r.json.doc && r.json.doc.students.filter(s => s.sample);
+    ok(r.status === 200 && r.json.added === 30 && sampled.length === 30 && r.json.doc.groups[0].students.length === 32, 'it fills the class with 30 sample students');
+    ok(sampled.filter(s => r.json.progress[s.id] && Object.keys(r.json.progress[s.id]).length).length >= 10, 'most sample students have some practice to look at');
+    delete process.env.SAMPLE_STUDENTS;
+    /* removing the class removes its code */
+    const tdoc = r.json.doc; tdoc.groups = [];
+    r = await teach('PUT', '/api/state', { version: r.json.version, doc: tdoc, progress: r.json.progress });
+    ok(r.status === 200 && !(await getDb().q("select 1 from class_codes where code = $1", [cCode])).length, 'deleting the class deletes its code');
+    r = await j3('POST', '/api/join', { code: cCode, name: 'Late' });
+    ok(r.status === 404, 'and nobody can join with it any more');
+
     /* ───── School Plan enquiries ───── */
     const enq = client();
     r = await enq('POST', '/api/enquiries', { name: 'Ms Rivera', email: 'not-an-email', school: 'Oak Middle' });

@@ -459,6 +459,19 @@ Admin tools (Railway: `railway ssh` into the service, then):
                                              a reply (enquiries all: every one)
   npm run admin -- answered <number>         marks enquiry #<number> answered
   npm run admin -- seed                      copies the scenarios again now
+  npm run admin -- sample-class <email> [n]  fills that teacher's first class
+                                             with n sample students (30) and
+                                             practice to look at
+Class codes: a new teacher account starts with one class ("My class") and
+its 5-letter class code. Students tap "I have a code" on the front page and
+type the code and their first name: no email, no PIN. They are signed in on
+that device and appear on the class page within a few seconds. For another
+device, the teacher gives them their 6-letter access code and PIN as before.
+"Show on board" shows the code and a QR code full screen; "Print" prints it.
+"See what students see" opens the student view in a new tab (nothing saved).
+The sample class: the Railway variable SAMPLE_STUDENTS (emails, commas
+between) shows "Add 30 sample students" on those accounts' class pages.
+Without it the button and its route are off.
 School Plan enquiries: the Railway log says "New School Plan enquiry" each
 time one arrives. With Resend set up, each one is also emailed to EMAIL_TO
 (replying goes straight to the school) and the school gets a short
