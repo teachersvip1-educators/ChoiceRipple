@@ -1532,9 +1532,7 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 
 /* ───────── class codes ───────── */
 .joinpanel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 28px; align-items: start; }
-.joinpanel h2 { margin: 0 0 10px; }
-.join-demo { margin: 14px 0 0; font-size: 14px; color: var(--muted, #aab); max-width: 60ch; }
-.join-code { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; font: 800 clamp(30px, 6vw, 46px)/1 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.joinpanel h2 { margin: 0 0 10px; }.join-code { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; font: 800 clamp(30px, 6vw, 46px)/1 ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .join-code b { display: grid; place-items: center; width: 1.2em; height: 1.4em; border-radius: 12px; background: var(--field); border: 1.5px solid var(--violet-line); color: var(--hi); }
 .join-code.is-wait { font: 600 16px/1.4 var(--font); color: var(--muted); }
 .join-code.huge { font-size: clamp(38px, 6.4vw, 116px); gap: .2em; margin: 0; flex-wrap: nowrap; }

@@ -309,16 +309,16 @@
     if (el) el.innerHTML = note + (PEEK ? '<span class="acct-demo">Student view</span>' : MODE === 'adult' ? '<span class="acct-who" title="' + esc(WHO.email) + '">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Log out</button>'
       : MODE === 'student' ? '<span class="acct-who">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Sign out</button>'
       : MODE === 'guest' ? '<a class="btn small ghost" href="#/login">Log in</a>'
-      : MODE === 'demo' ? (joinedDemo() ? '<span class="acct-who">' + esc(first(joinedDemo().name)) + '</span>' : '<span class="acct-demo">Demo</span>') : '');
+      : MODE === 'demo' ? (joinedDemo() ? '<span class="acct-who">' + esc(first(joinedDemo().name)) + '</span>' : HAS_DB ? '<a class="btn small ghost" href="#/login">Log in</a>' : '') : '');
     if (bar) {
-      bar.hidden = MODE !== 'demo' && !PEEK;
+      bar.hidden = !PEEK && !joinedDemo();
       bar.innerHTML = PEEK ? '<p><strong>This is what students in ' + esc(PEEK.name) + ' see.</strong> Try anything: nothing here is saved, and your class doesn’t change. <button type="button" class="linklike" data-act="peek-exit">Close the student view</button></p>'
         : joinedDemo() ? '<p><strong>You joined ' + esc((group('g1') || {}).name || 'a class') + '.</strong> Your teacher sees your practice. <button type="button" class="linklike" data-act="demo-exit">Leave the class</button></p>'
-        : MODE === 'demo' ?'<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
+        : '';
     }
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
-      : 'ChoiceLabs ' + (MODE === 'demo' ? 'demo' : 'prototype') + '. Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
+      : (MODE === 'demo' ? '' : 'ChoiceLabs prototype. ') + 'Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
   }
 
   /* ───────── payments (Stripe hosts the card pages) ───────── */
@@ -2045,7 +2045,6 @@
           '<a class="btn ghost" href="#/teacher/board/' + g.id + '/print">Print</a>' +
           '<a class="btn ghost" href="#/peek/' + g.id + '" target="_blank" rel="noopener">See what students see</a></div>' +
         '<label class="field join-level"><span>Students who join start at</span><select id="classLevel" data-g="' + g.id + '">' + levelOptions(classLevelOf(g)) + '</select></label>' +
-        (MODE === 'demo' ? '<p class="join-demo">This is a demo class: students can join it from their own devices, and it’s kept for 30 days after it was last used. For a class that keeps its students, <a href="#/signup/teacher">make a free teacher account</a>.</p>' : '') +
       '</div>' +
       (c ? '<div class="join-qr">' + CRQR.svg(joinLink(c), { label: 'QR code to join ' + g.name }) + '<p>Or scan to join</p></div>' : '') +
       '<div class="join-who"><h3>' + (n ? plural(n, 'student') + ' in this ' + cls : 'Who has joined') + '</h3>' + joinedList(g) + '</div>' +
