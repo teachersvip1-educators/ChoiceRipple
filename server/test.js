@@ -368,6 +368,34 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await j3('POST', '/api/join', { code: cCode, name: 'Late' });
     ok(r.status === 404, 'and nobody can join with it any more');
 
+    /* ───── demo classes: the demo's class codes work on students' own devices ───── */
+    const demoT = client(), dk1 = client(), dk2 = client();
+    r = await demoT('POST', '/api/demo/classes', { want: 'HWZW8', name: 'Grade 8 Tester', level: 'middle', assigned: ['joke', 'newschool', '<bad id>'], optional: [] });
+    const dCode = r.json && r.json.code, dTok = r.json && r.json.token;
+    ok(r.status === 200 && dCode === 'HWZW8' && dTok && dTok.length > 20, 'a demo class keeps the code the demo already showed, and gets a secret token');
+    r = await demoT('POST', '/api/demo/classes', { want: 'HWZW8', name: 'Another' });
+    ok(r.status === 200 && r.json.code !== 'HWZW8', 'a code that is taken is never given out twice');
+    r = await dk1('POST', '/api/join', { code: 'hwzw8', name: 'lt' });
+    const dj = r.json || {};
+    ok(r.status === 200 && dj.demo === true && dj.name === 'Lt' && dj.class.name === 'Grade 8 Tester' && dj.class.assigned.join() === 'joke,newschool' && dj.key,
+      'a student joins the demo class from their own device, and gets its practices and a key');
+    r = await dk1('GET', '/api/me');
+    ok(r.json.who === null, 'joining a demo class signs no one in');
+    r = await dk2('POST', '/api/join', { code: 'HWZW8', name: 'LT' });
+    ok(r.status === 409 && r.json.taken, 'a second LT in the demo class is asked to add a last initial');
+    r = await demoT('POST', '/api/demo/classes/HWZW8/sync', { token: 'wrong-token-wrong-token-wrong', name: 'x' });
+    ok(r.status === 404, 'without the class’s token, no one can see who joined');
+    const dProg = { joke: { tries: [{ c: 'speak', at: new Date().toISOString() }], value: 'Courage' } };
+    r = await dk1('POST', '/api/demo/join/HWZW8', { sid: dj.sid, key: 'not-the-key-not-the-key-not', progress: dProg });
+    ok(r.status === 404, 'a device without the student’s key can’t save their practice');
+    r = await dk1('POST', '/api/demo/join/HWZW8', { sid: dj.sid, key: dj.key, progress: dProg });
+    ok(r.status === 200 && r.json.class.assigned.length === 2, 'the student’s device saves their practice');
+    r = await demoT('POST', '/api/demo/classes/HWZW8/sync', { token: dTok, name: 'Grade 8 Tester', level: 'middle', assigned: ['joke', 'newschool', 'heated'], optional: [] });
+    ok(r.status === 200 && r.json.students.length === 1 && r.json.students[0].name === 'Lt' && r.json.students[0].progress.joke.value === 'Courage' && !('key' in r.json.students[0]),
+      'the teacher’s demo page sees who joined and their practice, never their key');
+    r = await dk1('POST', '/api/demo/join/HWZW8', { sid: dj.sid, key: dj.key });
+    ok(r.json.class.assigned.indexOf('heated') >= 0, 'a practice the teacher adds reaches the student’s device');
+
     /* ───── School Plan enquiries ───── */
     const enq = client();
     r = await enq('POST', '/api/enquiries', { name: 'Ms Rivera', email: 'not-an-email', school: 'Oak Middle' });

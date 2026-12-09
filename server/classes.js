@@ -57,6 +57,7 @@ async function codeFor(q, accountId, gid) {
   if (have) return have.code;
   for (let i = 0; i < 30; i++) {
     const c = newClassCode();
+    if ((await q('select 1 from demo_classes where code = $1', [c])).length) continue; /* taken by a class in the demo */
     const r = await q('insert into class_codes (code, account_id, gid) values ($1, $2, $3) on conflict do nothing returning code', [c, accountId, gid]);
     if (r.length) return c;
     const again = (await q('select code from class_codes where account_id = $1 and gid = $2', [accountId, gid]))[0];

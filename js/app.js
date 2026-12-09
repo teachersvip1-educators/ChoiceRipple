@@ -141,6 +141,7 @@
     if (live()) { queueSync(); return; }
     if (MODE === 'guest') return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep running in memory */ }
+    if (joinedDemo()) demoPush();
   }
   function emptyState() {
     return { v: 1, active: null, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], teacher: { name: '', role: 'Teacher' }, progress: {}, assigned: {} };
@@ -271,7 +272,7 @@
     api('POST', '/api/logout', {}).then(function () { leave('#/'); }, function () { leave('#/'); });
   }
   function enterDemo() { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ } leave('#/'); }
-  function exitDemo() { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
+  function exitDemo() { try { if (joinedDemo()) localStorage.removeItem(KEY); localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
   function formBusy(f, on, msgId, msg) {
     var b = f.querySelector('button[type=submit]'); if (b) b.disabled = on;
     var m = document.getElementById(msgId); if (m) m.textContent = msg || '';
@@ -308,11 +309,12 @@
     if (el) el.innerHTML = note + (PEEK ? '<span class="acct-demo">Student view</span>' : MODE === 'adult' ? '<span class="acct-who" title="' + esc(WHO.email) + '">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Log out</button>'
       : MODE === 'student' ? '<span class="acct-who">' + esc(first(WHO.name)) + '</span><button type="button" class="btn small quiet" data-act="logout">Sign out</button>'
       : MODE === 'guest' ? '<a class="btn small ghost" href="#/login">Log in</a>'
-      : MODE === 'demo' ? '<span class="acct-demo">Demo</span>' : '');
+      : MODE === 'demo' ? (joinedDemo() ? '<span class="acct-who">' + esc(first(joinedDemo().name)) + '</span>' : '<span class="acct-demo">Demo</span>') : '');
     if (bar) {
       bar.hidden = MODE !== 'demo' && !PEEK;
       bar.innerHTML = PEEK ? '<p><strong>This is what students in ' + esc(PEEK.name) + ' see.</strong> Try anything: nothing here is saved, and your class doesn’t change. <button type="button" class="linklike" data-act="peek-exit">Close the student view</button></p>'
-        : MODE === 'demo' ? '<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
+        : joinedDemo() ? '<p><strong>You joined ' + esc((group('g1') || {}).name || 'a class') + '.</strong> Your teacher sees your practice. <button type="button" class="linklike" data-act="demo-exit">Leave the class</button></p>'
+        : MODE === 'demo' ?'<p><strong>You’re in the demo.</strong> Sample students and classes, saved only in this browser. <a href="#/login">Log in</a> or <a href="#/signup">create a real account</a>. <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button></p>' : '';
     }
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
@@ -1214,23 +1216,63 @@
     if (MODE === 'student' || PEEK) { location.replace('#/student'); return null; }
     return viewStudentSignIn();
   }
+  /* ───────── a student in a demo class, on their own device ─────────
+     Their practice is kept in this browser, like the rest of the demo, and sent to the class with the
+     key the server gave this device, so the teacher sees it. */
+  var demoT = 0;
+  function joinedDemo() { return MODE === 'demo' && state && state.demoJoin ? state.demoJoin : null; }
+  function demoJoined(j) {
+    var s = emptyState(), c = j.class || {};
+    s.students.push({ id: 'me', name: j.name, level: c.level || 'middle', voice: '', look: A.preset(rnd(12)), joined: new Date().toISOString() });
+    s.groups.push({ id: 'g1', name: c.name || 'My class', kind: 'Class', students: ['me'], assigned: c.assigned || [], optional: c.optional || [] });
+    s.nextId = 1; s.nextGroup = 2; s.active = 'me';
+    (c.assigned || []).forEach(function (id) { addAssign(s, 'me', id, 'teacher', 'g1'); });
+    (c.optional || []).forEach(function (id) { addAssign(s, 'me', id, 'teacher', 'g1', true); });
+    s.demoJoin = { code: j.code, sid: j.sid, key: j.key, name: j.name };
+    try { localStorage.setItem(KEY, JSON.stringify(s)); localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ }
+    leave('#/student');
+  }
+  function demoPush(now) {
+    clearTimeout(demoT);
+    demoT = setTimeout(function () {
+      var dj = joinedDemo();
+      if (!dj || !HAS_DB || PEEK) return;
+      api('POST', '/api/demo/join/' + encodeURIComponent(dj.code), { sid: dj.sid, key: dj.key, progress: state.progress.me || {} }).then(function (j) {
+        if (j.status === 200 && j.class) applyDemoClass(j.class);
+      }, function () { /* tries again on the next save */ });
+    }, now ? 0 : 1200);
+  }
+  /* the teacher may have changed what the class practices */
+  function applyDemoClass(c) {
+    var g = group('g1');
+    if (!g) return;
+    var before = JSON.stringify([g.name, g.assigned, g.optional, state.assigned.me || []]);
+    g.name = c.name || g.name; g.assigned = c.assigned || []; g.optional = c.optional || [];
+    state.assigned.me = (state.assigned.me || []).filter(function (a) { return a.g !== 'g1' || g.assigned.indexOf(a.id) >= 0 || g.optional.indexOf(a.id) >= 0 || isDone('me', a.id); });
+    g.assigned.forEach(function (id) { addAssign(state, 'me', id, 'teacher', 'g1'); });
+    g.optional.forEach(function (id) { addAssign(state, 'me', id, 'teacher', 'g1', true); });
+    if (JSON.stringify([g.name, g.assigned, g.optional, state.assigned.me]) === before) return;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* no storage */ }
+    paintAccount(); softRender();
+  }
   /* joining a class with its code and a first name */
   function classJoin(f, code) {
     var msg = function (t) { var m = document.getElementById('signInMsg'); if (m) m.textContent = t; };
     var name = String(f.elements.name.value || '').replace(/\s+/g, ' ').trim().slice(0, 30);
     if (!/[A-Za-z\u00C0-\uFFFF]/.test(name)) { msg('Type your first name.'); f.elements.name.focus(); return; }
     name = name.replace(/(^|[\s-])(\S)/g, function (m, a, b) { return a + b.toUpperCase(); });
-    if (MODE === 'guest' || MODE === 'adult') {
+    /* a class in this browser's demo joins here; any other code goes to the server */
+    var g = MODE === 'static' || MODE === 'demo' ? state.groups.filter(function (x) { return x.join === code; })[0] : null;
+    if (!g && HAS_DB) {
       formBusy(f, true, 'signInMsg', '');
       api('POST', '/api/join', { code: code, name: name }).then(function (j) {
+        if (j.status === 200 && j.demo) { demoJoined(j); return; }
         if (j.status === 200) { try { localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/student'); return; }
         formBusy(f, false, 'signInMsg', j.error || 'That didn’t work. Try again.');
         (j.taken ? f.elements.name : f.elements.code).focus();
       }, function () { formBusy(f, false, 'signInMsg', 'ChoiceLabs can’t be reached. Check your internet connection.'); });
       return;
     }
-    /* the demo: its classes are in this browser */
-    var g = state.groups.filter(function (x) { return x.join === code; })[0];
     if (!g) { msg('That class code doesn’t work. Check it with your teacher and try again.'); f.elements.code.focus(); return; }
     if (groupStudents(g).some(function (x) { return x.name.trim().toLowerCase() === name.toLowerCase(); })) {
       msg('Someone in this class already joined as ' + name + '. If that’s you, ask your teacher for your access code and PIN. If it’s someone else, add the first letter of your last name, like “' + name + ' R.”');
@@ -1922,8 +1964,53 @@
       }
       return '';
     }
+    /* the demo on the server: the server keeps a copy of the class, so its code works on students' own devices */
+    if (MODE === 'demo' && HAS_DB) {
+      if (joinedDemo()) return joinedDemo().code; /* a student's device: the class they joined */
+      if (g.join && g.joinToken) return g.join;
+      if (!classCodes['?' + g.id]) {
+        var gid = g.id;
+        classCodes['?' + gid] = 1;
+        api('POST', '/api/demo/classes', Object.assign({ want: g.join || '' }, demoSet(g))).then(function (j) {
+          var gg = group(gid);
+          if (j.status === 200 && j.code && gg) { gg.join = j.code; gg.joinToken = j.token; delete classCodes['?' + gid]; save(); softRender(); return; }
+          setTimeout(function () { delete classCodes['?' + gid]; }, 5000);
+        }, function () { setTimeout(function () { delete classCodes['?' + gid]; }, 5000); });
+      }
+      return '';
+    }
     if (!g.join) { g.join = newClassCode(state); save(); }
     return g.join;
+  }
+  function demoSet(g) { return { name: g.name, level: classLevelOf(g), assigned: g.assigned, optional: g.optional }; }
+  /* students who joined a demo class from their own devices: add them to the class, with their practice */
+  function mergeDemo(g, list) {
+    var changed = false, lvl = classLevelOf(g);
+    list.forEach(function (x) {
+      var id = 'd' + g.join + x.id, st = student(id), p = x.progress || {};
+      if (!st) {
+        state.students.push({ id: id, name: x.name, level: lvl, voice: '', look: A.preset(state.students.length + 1), joined: x.joined || new Date().toISOString(), code: newCode(state), pin: newPin(), joinedWithCode: true });
+        g.students.push(id);
+        g.assigned.forEach(function (a) { addAssign(state, id, a, 'teacher', g.id); });
+        g.optional.forEach(function (a) { addAssign(state, id, a, 'teacher', g.id, true); });
+        changed = true;
+      }
+      if (JSON.stringify(state.progress[id] || {}) !== JSON.stringify(p)) { state.progress[id] = p; changed = true; }
+    });
+    return changed;
+  }
+  function demoPoll(r) {
+    var g = group(r.b);
+    if (!HAS_DB || !g || !g.joinToken) return;
+    pollTimer = setTimeout(function () {
+      var gg = group(g.id);
+      if (!gg || !gg.joinToken || document.visibilityState === 'hidden') { pollClass(route()); return; }
+      api('POST', '/api/demo/classes/' + encodeURIComponent(gg.join) + '/sync', Object.assign({ token: gg.joinToken }, demoSet(gg))).then(function (j) {
+        if (j.status === 404) { gg.joinToken = ''; save(); softRender(); return; } /* the demo class ended: make it again */
+        if (j.status === 200 && mergeDemo(gg, j.students || [])) { save(); softRender(); }
+        pollClass(route());
+      }, function () { pollClass(route()); });
+    }, 3000);
   }
   /* draw the page again, unless someone is typing on it or in a practice */
   function softRender() {
@@ -1958,6 +2045,7 @@
           '<a class="btn ghost" href="#/teacher/board/' + g.id + '/print">Print</a>' +
           '<a class="btn ghost" href="#/peek/' + g.id + '" target="_blank" rel="noopener">See what students see</a></div>' +
         '<label class="field join-level"><span>Students who join start at</span><select id="classLevel" data-g="' + g.id + '">' + levelOptions(classLevelOf(g)) + '</select></label>' +
+        (MODE === 'demo' ? '<p class="join-demo">This is a demo class: students can join it from their own devices, and it’s kept for 30 days after it was last used. For a class that keeps its students, <a href="#/signup/teacher">make a free teacher account</a>.</p>' : '') +
       '</div>' +
       (c ? '<div class="join-qr">' + CRQR.svg(joinLink(c), { label: 'QR code to join ' + g.name }) + '<p>Or scan to join</p></div>' : '') +
       '<div class="join-who"><h3>' + (n ? plural(n, 'student') + ' in this ' + cls : 'Who has joined') + '</h3>' + joinedList(g) + '</div>' +
@@ -1983,7 +2071,9 @@
   /* while a class page or its board is open, students who join show up within a few seconds */
   function pollClass(r) {
     clearTimeout(pollTimer); pollTimer = 0;
-    if (MODE !== 'adult' || PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board')) return;
+    if (PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board')) return;
+    if (MODE === 'demo') { demoPoll(r); return; }
+    if (MODE !== 'adult') return;
     pollTimer = setTimeout(function () {
       if (document.visibilityState === 'hidden' || sync.busy || sync.timer) { pollClass(route()); return; }
       api('GET', '/api/state').then(function (j) {
@@ -2665,6 +2755,7 @@
   window.addEventListener('beforeunload', function () { if (Voice.ok) window.speechSynthesis.cancel(); if (live() && (sync.timer || sync.busy)) flush(true); });
   /* save before the page is hidden; when it comes back, pick up changes made on other devices */
   document.addEventListener('visibilitychange', function () {
+    if (joinedDemo() && document.visibilityState === 'visible' && !play) { demoPush(true); return; }
     if (!live() || PEEK) return;
     if (document.visibilityState === 'hidden') { flush(true); return; }
     if (sync.busy || sync.timer || play) return;
@@ -2747,6 +2838,7 @@
       if (MODE === 'student') sync.me = JSON.stringify(meOf());
       startPeek();
       paintAccount(); paintTheme(); render();
+      if (joinedDemo()) demoPush(true); /* picks up anything the teacher changed */
     }
     if (location.protocol === 'file:' || !window.fetch) { begin('static'); return; }
     var wait = setTimeout(function () { begin(demo ? 'demo' : 'static'); }, 6000);

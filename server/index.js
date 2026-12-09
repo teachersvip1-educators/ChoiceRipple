@@ -429,7 +429,7 @@ app.post('/api/join', needDb, h(async (req, res) => {
   if (!C.CLASS_CODE.test(code)) return fail(res, 400, nope);
   if (!/\p{L}/u.test(name)) return fail(res, 400, 'Please type your first name.');
   const cc = (await db.q('select account_id, gid from class_codes where code = $1', [code]))[0];
-  if (!cc) return fail(res, 404, nope);
+  if (!cc) return demoJoin(req, res, code, name, nope);
   const acct = (await db.q('select * from accounts where id = $1', [cc.account_id]))[0];
   const bill = billing.summary(acct);
   if (planRequired() && !bill.paid) return fail(res, 403, 'This class isn’t open yet. Ask your teacher.');
@@ -455,6 +455,81 @@ app.post('/api/join', needDb, h(async (req, res) => {
   if (out.full) return fail(res, 403, 'This class is full. Ask your teacher.');
   await startSession(req, res, cc.account_id, out.sid);
   res.json({ ok: true, className: out.className });
+}));
+
+/* ───────── demo classes ─────────
+   A class in the demo lives in the teacher's browser. So that its code works on students' own devices
+   too, the server keeps a small copy: the class's name, level and practices, and the students who
+   joined with their progress. Only the browser that made it (it holds a secret token) can read it,
+   and each student's device holds its own key. Removed 30 days after it was last used. */
+const demoLimit = A.limiter(60, LOCK_MIN * 60000);
+const DEMO_STUDENTS = 60;
+const practiceIds = v => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x)).slice(0, 100);
+function demoSettings(b) {
+  b = isObj(b) ? b : {};
+  return { name: str(b.name, 60) || 'My class', level: C.LEVELS.indexOf(b.level) >= 0 ? b.level : 'middle', assigned: practiceIds(b.assigned), optional: practiceIds(b.optional) };
+}
+const demoView = d => ({ name: d.name, level: d.level, assigned: d.assigned || [], optional: d.optional || [] });
+const demoCode = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+
+/* the demo teacher's browser asks for a code for one of its classes (the code it already shows, if free) */
+app.post('/api/demo/classes', needDb, h(async (req, res) => {
+  if (!demoLimit(req.ip)) return fail(res, 429, 'Too many new classes from this device. Wait ' + LOCK_MIN + ' minutes.');
+  const b = req.body || {}, token = A.newToken(), want = demoCode(b.want);
+  db.q("delete from demo_classes where updated_at < now() - interval '30 days'").catch(() => {});
+  for (let i = 0; i < 30; i++) {
+    const c = i === 0 && C.CLASS_CODE.test(want) ? want : C.newClassCode();
+    if ((await db.q('select 1 from class_codes where code = $1', [c])).length) continue;
+    const r = await db.q('insert into demo_classes (code, token_hash, data) values ($1, $2, $3::jsonb) on conflict do nothing returning code',
+      [c, A.tokenHash(token), JSON.stringify(Object.assign(demoSettings(b), { students: [], next: 1 }))]);
+    if (r.length) return res.json({ code: c, token });
+  }
+  fail(res, 500, 'Could not make a class code.');
+}));
+/* the demo teacher's class page, every few seconds: sends the class's settings, gets back who joined and their progress */
+app.post('/api/demo/classes/:code/sync', needDb, h(async (req, res) => {
+  const code = demoCode(req.params.code), b = req.body || {};
+  const row = (await db.q('select token_hash, data from demo_classes where code = $1', [code]))[0];
+  if (!row || row.token_hash !== A.tokenHash(str(b.token, 200))) return fail(res, 404, 'This demo class has ended.');
+  await db.q('update demo_classes set data = data || $2::jsonb, updated_at = now() where code = $1', [code, JSON.stringify(demoSettings(b))]);
+  res.json({ students: (row.data.students || []).map(s => ({ id: s.id, name: s.name, joined: s.joined, progress: s.progress || {} })) });
+}));
+/* a student joins a demo class: their device keeps the practice, and sends it back with its key */
+async function demoJoin(req, res, code, name, nope) {
+  const key = A.newToken();
+  const out = await db.tx(async q => {
+    const row = (await q('select data from demo_classes where code = $1 for update', [code]))[0];
+    if (!row) return null;
+    const d = row.data; d.students = d.students || [];
+    if (d.students.some(s => s.name.toLowerCase() === name.toLowerCase())) return { taken: true };
+    if (d.students.length >= DEMO_STUDENTS) return { full: true };
+    const n = Number(d.next) || d.students.length + 1, id = 'j' + n;
+    d.next = n + 1;
+    d.students.push({ id, name, joined: new Date().toISOString(), key: A.tokenHash(key), progress: {} });
+    await q('update demo_classes set data = $2::jsonb, updated_at = now() where code = $1', [code, JSON.stringify(d)]);
+    return { id, d };
+  });
+  if (!out) return fail(res, 404, nope);
+  if (out.taken) return res.status(409).json({ error: 'Someone in this class already joined as ' + name + '. Add the first letter of your last name, like “' + name + ' R.”', taken: true });
+  if (out.full) return fail(res, 403, 'This class is full. Ask your teacher.');
+  res.json({ ok: true, demo: true, code, sid: out.id, key, name, className: out.d.name, class: demoView(out.d) });
+}
+/* a student in a demo class saves their practice; gets back the class's practices, in case the teacher changed them */
+app.post('/api/demo/join/:code', needDb, h(async (req, res) => {
+  const code = demoCode(req.params.code), b = req.body || {}, sid = str(b.sid, 12), kh = A.tokenHash(str(b.key, 200));
+  if (b.progress !== undefined && (!isObj(b.progress) || bytes(b.progress) > 100000)) return fail(res, 400, 'Progress is not in the right shape.');
+  const out = await db.tx(async q => {
+    const row = (await q('select data from demo_classes where code = $1 for update', [code]))[0];
+    const s = row && (row.data.students || []).find(x => x.id === sid && x.key === kh);
+    if (!s) return null;
+    if (isObj(b.progress)) {
+      s.progress = b.progress;
+      await q('update demo_classes set data = $2::jsonb, updated_at = now() where code = $1', [code, JSON.stringify(row.data)]);
+    }
+    return row.data;
+  });
+  if (!out) return fail(res, 404, 'This class has ended. Ask your teacher for a new code.');
+  res.json({ class: demoView(out) });
 }));
 
 /* the sample class: fills a class with 30 sample students and their practice, for trying the teacher

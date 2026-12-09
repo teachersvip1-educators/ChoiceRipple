@@ -81,6 +81,15 @@ create table if not exists class_codes (
   created_at timestamptz not null default now(),
   unique (account_id, gid)
 );
+-- demo classes: a class made in the demo (no account) gets a real class code, so students can join
+-- from their own devices; removed 30 days after it was last used
+create table if not exists demo_classes (
+  code text primary key,
+  token_hash text not null,
+  data jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
 create table if not exists scenarios (
   id text primary key,
   position integer not null,
