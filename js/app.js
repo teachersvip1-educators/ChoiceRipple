@@ -149,6 +149,9 @@
 
   /* ───────── accounts: talking to the ChoiceLabs server ───────── */
   var DEMO_KEY = 'choiceLab.demo';
+  /* the demo ends by itself after 3 hours without use, so a phone isn't left in it; what was added in it is kept */
+  var DEMO_SEEN = 'choiceLab.demoSeen', DEMO_IDLE = 3 * 3600000;
+  function demoTouch() { try { localStorage.setItem(DEMO_SEEN, String(Date.now())); } catch (e) { /* no storage */ } }
   var sync = { version: 0, doc: '', prog: {}, me: '', busy: false, again: false, timer: 0, tries: 0, noteTimer: 0 };
   var freshPins = {};        // PINs the server just made, shown to the adult until they close ChoiceLabs
   function api(method, url, body, keep) {
@@ -271,7 +274,7 @@
     if (live()) flush(true);
     api('POST', '/api/logout', {}).then(function () { leave('#/'); }, function () { leave('#/'); });
   }
-  function enterDemo() { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ } leave('#/'); }
+  function enterDemo() { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ } demoTouch(); leave('#/'); }
   function exitDemo() { try { if (joinedDemo()) localStorage.removeItem(KEY); localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
   function formBusy(f, on, msgId, msg) {
     var b = f.querySelector('button[type=submit]'); if (b) b.disabled = on;
@@ -1005,6 +1008,7 @@
     Voice.stop();
     Talk.halt();
     if (!state) return; /* still starting */
+    if (MODE === 'demo') demoTouch();
     clockAdd();
     if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
@@ -1336,6 +1340,7 @@
     (c.optional || []).forEach(function (id) { addAssign(s, 'me', id, by, 'g1', true); });
     s.demoJoin = { code: j.code, sid: j.sid, key: j.key, name: j.name };
     try { localStorage.setItem(KEY, JSON.stringify(s)); localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ }
+    demoTouch();
     leave('#/student');
   }
   function demoPush(now) {
@@ -3023,7 +3028,12 @@
       try { sessionStorage.setItem('choiceLab.peek', pk[1]); } catch (e) { /* no storage */ }
       history.replaceState(null, '', location.pathname + location.search + '#/student');
     }
-    try { demo = localStorage.getItem(DEMO_KEY) === '1'; } catch (e) { /* no storage */ }
+    try {
+      demo = localStorage.getItem(DEMO_KEY) === '1';
+      /* a demo left alone for hours ends (a child who joined with a code stays joined) */
+      var seen = Number(localStorage.getItem(DEMO_SEEN)) || 0, kept = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (demo && !(kept && kept.demoJoin) && Date.now() - seen > DEMO_IDLE) { localStorage.removeItem(DEMO_KEY); demo = false; }
+    } catch (e) { /* no storage */ }
     function begin(mode) {
       if (started) return;
       started = true;
