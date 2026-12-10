@@ -467,9 +467,9 @@ const DEMO_STUDENTS = 60;
 const practiceIds = v => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(x)).slice(0, 100);
 function demoSettings(b) {
   b = isObj(b) ? b : {};
-  return { name: str(b.name, 60) || 'My class', level: C.LEVELS.indexOf(b.level) >= 0 ? b.level : 'middle', assigned: practiceIds(b.assigned), optional: practiceIds(b.optional) };
+  return { name: str(b.name, 60) || 'My class', level: C.LEVELS.indexOf(b.level) >= 0 ? b.level : 'middle', assigned: practiceIds(b.assigned), optional: practiceIds(b.optional), family: b.family === true };
 }
-const demoView = d => ({ name: d.name, level: d.level, assigned: d.assigned || [], optional: d.optional || [] });
+const demoView = d => ({ name: d.name, level: d.level, assigned: d.assigned || [], optional: d.optional || [], family: !!d.family });
 const demoCode = v => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 
 /* the demo teacher's browser asks for a code for one of its classes (the code it already shows, if free) */

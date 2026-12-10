@@ -313,12 +313,14 @@
     if (bar) {
       bar.hidden = !PEEK && !joinedDemo();
       bar.innerHTML = PEEK ? '<p><strong>This is what students in ' + esc(PEEK.name) + ' see.</strong> Try anything: nothing here is saved, and your class doesn’t change. <button type="button" class="linklike" data-act="peek-exit">Close the student view</button></p>'
-        : joinedDemo() ? '<p><strong>You joined ' + esc((group('g1') || {}).name || 'a class') + '.</strong> Your teacher sees your practice. <button type="button" class="linklike" data-act="demo-exit">Leave the class</button></p>'
+        : joinedDemo() ? ((group('g1') || {}).family ? '<p><strong>You’re connected.</strong> Your parent sees your practice. <button type="button" class="linklike" data-act="demo-exit">Disconnect</button></p>'
+          : '<p><strong>You joined ' + esc((group('g1') || {}).name || 'a class') + '.</strong> Your teacher sees your practice. <button type="button" class="linklike" data-act="demo-exit">Leave the class</button></p>')
         : '';
     }
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
-      : (MODE === 'demo' ? '' : 'ChoiceLabs prototype. ') + 'Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>';
+      : (MODE === 'demo' ? '' : 'ChoiceLabs prototype. ') + 'Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>' +
+        (MODE === 'demo' && !joinedDemo() ? ' · <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button>' : '');
   }
 
   /* ───────── payments (Stripe hosts the card pages) ───────── */
@@ -565,6 +567,7 @@
   var ICON = {
     sound: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     stop: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/></svg>',
+    mic: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     check: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     arrow: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 12h14m-6-6l6 6l-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     back: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M19 12H5m6-6l-6 6l6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -602,8 +605,19 @@
   }
   var VOICE_TEST = ['Hi! This is the voice that will read each practice aloud.', 'Listen for how natural it sounds.'];
   var voiceName = '';        // the voice an adult chose for the student on this page ('' = best on this device)
+  /* how fast read-aloud goes: the 1× button beside each Listen button changes it (kept on this device) */
+  var SPEEDS = [1, 1.25, 1.5, 2, 0.75], speed = 1;
+  try { speed = Number(localStorage.getItem('choiceLab.speed')) || 1; } catch (e) { /* the usual speed */ }
+  if (SPEEDS.indexOf(speed) < 0) speed = 1;
+  function paintSpeed() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-act="speed"]'), function (b) {
+      b.textContent = speed + '×';
+      b.setAttribute('aria-label', 'Reading speed ' + speed + ' times. Tap to change it.');
+      b.classList.toggle('is-changed', speed !== 1);
+    });
+  }
   var Voice = {
-    key: null, now: null, timers: [], bnd: {}, audio: null, raf: 0, loading: {},
+    key: null, now: null, timers: [], bnd: {}, audio: null, raf: 0, loading: {}, gen: 0, segs: null, opts: null, at: 0, recOn: false,
     ok: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
     list: function () {
       if (!this.ok) return [];
@@ -642,7 +656,7 @@
       if (this.ok) window.speechSynthesis.cancel();
       if (this.audio) { this.audio.onended = this.audio.onerror = null; try { this.audio.pause(); } catch (e) { /* nothing playing */ } }
       if (this.raf) cancelAnimationFrame(this.raf);
-      this.raf = 0; this.clearTimers(); this.mark(null); this.key = null; this.paint();
+      this.gen++; this.raf = 0; this.clearTimers(); this.mark(null); this.key = null; this.paint();
     },
     /* recorded voices that are ready to play */
     recVoices: function () { return (REC.voices || []).filter(function (v) { return v && v.id && v.ready; }); },
@@ -718,6 +732,7 @@
       this.key = key;
       var list = this.segments(items);
       if (!list.length) { this.key = null; this.paint(); return; }
+      this.segs = list; this.opts = opts; this.recOn = !!rid;
       if (rid) {
         /* the recording plays on one audio element, started inside the tap so phones allow it */
         if (!this.audio) this.audio = new Audio();
@@ -726,19 +741,39 @@
         this.paint();
         return;
       }
-      var v = this.best(opts && opts.voice), rate = this.rateFor(v);
-      list.forEach(function (seg, i) { self.utter(key, seg, v, rate, i === list.length - 1 ? function () { self.done(key); } : null); });
+      this.speakFrom(key, list, 0, opts);
       this.paint();
     },
-    rateFor: function (v) { return v && this.score(v) >= 40 ? 0.97 : 0.9; },
+    /* read the sentences from one of them to the end with a voice on this device */
+    speakFrom: function (key, list, from, opts) {
+      var self = this, v = this.best(opts && opts.voice), rate = this.rateFor(v);
+      this.at = from;
+      list.slice(from).forEach(function (seg, j) {
+        var i = from + j;
+        self.utter(key, seg, v, rate, i === list.length - 1 ? function () { self.done(key); } : null, i);
+      });
+    },
+    /* the speed changed: a recording speeds up at once; a device voice starts its sentence again at the new speed */
+    setSpeed: function () {
+      var self = this;
+      if (this.audio) this.audio.defaultPlaybackRate = this.audio.playbackRate = speed;
+      if (this.key && !this.recOn && this.ok && this.segs) {
+        var key = this.key, at = this.at || 0, g = ++this.gen;
+        window.speechSynthesis.cancel(); this.clearTimers(); this.mark(null);
+        setTimeout(function () { if (self.key === key && self.gen === g) self.speakFrom(key, self.segs, at, self.opts); }, 60);
+      }
+      paintSpeed();
+    },
+    rateFor: function (v) { return (v && this.score(v) >= 40 ? 0.97 : 0.9) * speed; },
     done: function (key) { if (this.key !== key) return; this.clearTimers(); this.mark(null); this.key = null; this.paint(); },
     /* say one sentence with a voice on this device; then() runs when it ends */
-    utter: function (key, seg, v, rate, then) {
-      var self = this, vn = v ? v.name : '', u = new SpeechSynthesisUtterance(seg.text);
+    utter: function (key, seg, v, rate, then, idx) {
+      var self = this, g = this.gen, vn = v ? v.name : '', u = new SpeechSynthesisUtterance(seg.text);
       if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
       u.rate = rate; u.pitch = 1;
       u.onstart = function () {
-        if (self.key !== key) return;
+        if (self.key !== key || self.gen !== g) return;
+        if (idx != null) self.at = idx;
         self.clearTimers();
         if (!seg.words) { self.mark(null); return; }
         if (self.bnd[vn]) return;
@@ -750,15 +785,15 @@
         });
       };
       if (seg.words) u.onboundary = function (ev) {
-        if (self.key !== key || (ev.name && ev.name !== 'word')) return;
+        if (self.key !== key || self.gen !== g || (ev.name && ev.name !== 'word')) return;
         if (!self.bnd[vn]) { self.bnd[vn] = true; self.clearTimers(); }
         var hit = null;
         for (var j = 0; j < seg.words.length; j++) { if (seg.words[j].at <= ev.charIndex) hit = seg.words[j]; else break; }
         if (hit) self.mark(hit.el);
       };
-      u.onend = function () { if (self.key === key && then) then(); };
+      u.onend = function () { if (self.key === key && self.gen === g && then) then(); };
       u.onerror = function (ev) {
-        if (ev.error === 'canceled' || ev.error === 'interrupted' || self.key !== key) return;
+        if (ev.error === 'canceled' || ev.error === 'interrupted' || self.key !== key || self.gen !== g) return;
         if (then && then.keepGoing) { then(); return; }
         self.clearTimers(); self.mark(null); self.key = null;
         self.paint('Your browser couldn’t find a voice. Check its text-to-speech settings.');
@@ -780,6 +815,7 @@
         a.onended = next;
         a.onerror = function () { if (self.key === key) { a.onended = a.onerror = null; device(seg); } };
         a.src = 'audio/' + encodeURIComponent(rid) + '/' + k + '.mp3';
+        a.defaultPlaybackRate = a.playbackRate = speed;
         var pr = a.play();
         if (pr && pr.catch) pr.catch(function (e) { if (self.key === key && !(e && e.name === 'AbortError')) { a.onended = a.onerror = null; device(seg); } });
         if (seg.words) {
@@ -797,7 +833,7 @@
       function device(seg) {
         if (!self.ok) { next(); return; }
         next.keepGoing = true;
-        self.utter(key, seg, dv, rate, next);
+        self.utter(key, seg, dv, self.ok ? self.rateFor(dv) : rate, next);
       }
       next();
     },
@@ -857,7 +893,82 @@
   /* marks text the Listen button reads aloud; `say` is spoken just before it and not shown */
   function rd(key, say) { return ' data-read="' + key + '"' + (say ? ' data-say="' + esc(say) + '"' : ''); }
   function speakBtn(key, label, cls) {
-    return '<button type="button" class="speak ' + (cls || '') + '" data-act="speak" data-speak="' + key + '" data-label="' + esc(label) + '" aria-pressed="false">' + ICON.sound + '<span>' + esc(label) + '</span></button>';
+    return '<span class="speak-set"><button type="button" class="speak ' + (cls || '') + '" data-act="speak" data-speak="' + key + '" data-label="' + esc(label) + '" aria-pressed="false">' + ICON.sound + '<span>' + esc(label) + '</span></button>' +
+      '<button type="button" class="speed' + (speed !== 1 ? ' is-changed' : '') + '" data-act="speed" title="Reading speed" aria-label="Reading speed ' + speed + ' times. Tap to change it.">' + speed + '×</button></span>';
+  }
+
+  /* talking instead of typing the reflection: the browser turns what the student says into words */
+  var TALK_ERR = {
+    'not-allowed': 'The microphone is blocked. Allow it for this site in the browser settings, or type instead.',
+    'service-not-allowed': 'Talking isn’t turned on for this browser. Type instead, or tap the microphone on your keyboard.',
+    'no-speech': 'I didn’t hear anything. Tap Talk and try again.',
+    'audio-capture': 'No microphone was found. Type instead.',
+    'network': 'Talking needs the internet. Try again, or type instead.',
+    'aborted': ''
+  };
+  var Talk = {
+    Rec: window.SpeechRecognition || window.webkitSpeechRecognition || null,
+    rec: null, on: false, base: '', msg: '', got: false,
+    ok: function () { return !!this.Rec && CRConfig.talkToAnswer !== false; },
+    start: function () {
+      var ta = document.getElementById('reflectText'), self = this, r;
+      if (!ta || !play || !this.ok()) return;
+      Voice.stop();
+      try { r = new this.Rec(); } catch (e) { this.paint('Talking isn’t available in this browser. Type instead.'); return; }
+      this.rec = r; this.base = ta.value.replace(/\s+$/, ''); this.msg = ''; this.got = false;
+      r.lang = /^en/i.test(navigator.language || '') ? navigator.language : 'en-US';
+      r.interimResults = true; r.continuous = false; r.maxAlternatives = 1;
+      r.onresult = function (ev) {
+        if (self.rec !== r) return;
+        var said = '';
+        for (var i = 0; i < ev.results.length; i++) said += ' ' + ev.results[i][0].transcript;
+        self.put(said);
+      };
+      r.onerror = function (ev) { if (self.rec === r) self.msg = TALK_ERR[ev.error] != null ? TALK_ERR[ev.error] : 'Talking stopped. Tap Talk to try again, or type instead.'; };
+      r.onend = function () {
+        if (self.rec !== r) return;
+        self.rec = null; self.on = false;
+        if (!self.msg && self.got) self.msg = 'Check your words. Tap the box to fix anything, or tap Talk to add more.';
+        self.paint();
+      };
+      try { r.start(); } catch (e) { this.rec = null; this.paint('Talking isn’t available right now. Type instead.'); return; }
+      this.on = true;
+      this.paint('Listening… Say your answer. It stops when you stop talking.');
+    },
+    /* the words so far go after what was already in the box */
+    put: function (said) {
+      var ta = document.getElementById('reflectText');
+      said = said.replace(/\s+/g, ' ').trim();
+      if (!ta || !play || !said) return;
+      var b = this.base;
+      if (!b || /[.!?]$/.test(b)) said = said.charAt(0).toUpperCase() + said.slice(1);
+      ta.value = ((b ? b + ' ' : '') + said).slice(0, 600);
+      play.note = ta.value; this.got = true;
+      paintReflect();
+    },
+    stop: function () { if (this.rec) { try { this.rec.stop(); } catch (e) { /* already stopped */ } } },
+    /* leaving the page: stop listening and forget the message */
+    halt: function () {
+      var r = this.rec;
+      this.rec = null; this.on = false; this.msg = '';
+      if (r) { try { r.abort(); } catch (e) { /* already stopped */ } this.paint(); }
+    },
+    paint: function (msg) {
+      var b = document.getElementById('talkBtn'), st = document.getElementById('talkStatus'), ta = document.getElementById('reflectText');
+      if (b) {
+        b.classList.toggle('is-on', this.on);
+        b.setAttribute('aria-pressed', this.on ? 'true' : 'false');
+        b.innerHTML = this.on ? ICON.stop + '<span>Stop</span>' : ICON.mic + '<span>' + (ta && /\S/.test(ta.value) ? 'Talk to add more' : 'Talk instead of typing') + '</span>';
+      }
+      if (st) st.textContent = msg != null ? msg : this.msg;
+    }
+  };
+  function talkRow() {
+    if (Talk.ok()) return '<div class="talk-row"><button type="button" class="talk" id="talkBtn" data-act="talk" aria-pressed="false">' + ICON.mic + '<span>' + (/\S/.test(play.note || '') ? 'Talk to add more' : 'Talk instead of typing') + '</span></button>' +
+      '<p id="talkStatus" class="talk-status" role="status" aria-live="polite"></p></div>';
+    if (CRConfig.talkToAnswer !== false && window.matchMedia && matchMedia('(pointer: coarse)').matches)
+      return '<p class="talk-tip">' + ICON.mic + '<span>To talk instead of typing, tap the microphone on your keyboard.</span></p>';
+    return '';
   }
 
   /* ───────── routing ───────── */
@@ -892,6 +1003,7 @@
 
   function render(keepScroll) {
     Voice.stop();
+    Talk.halt();
     if (!state) return; /* still starting */
     clockAdd();
     if (gameNow) { gameNow.destroy(); gameNow = null; }
@@ -1216,12 +1328,12 @@
   var demoT = 0;
   function joinedDemo() { return MODE === 'demo' && state && state.demoJoin ? state.demoJoin : null; }
   function demoJoined(j) {
-    var s = emptyState(), c = j.class || {};
+    var s = emptyState(), c = j.class || {}, by = c.family ? 'parent' : 'teacher';
     s.students.push({ id: 'me', name: j.name, level: c.level || 'middle', voice: '', look: A.preset(rnd(12)), joined: new Date().toISOString() });
-    s.groups.push({ id: 'g1', name: c.name || 'My class', kind: 'Class', students: ['me'], assigned: c.assigned || [], optional: c.optional || [] });
+    s.groups.push({ id: 'g1', name: c.name || 'My class', kind: c.family ? 'Family' : 'Class', family: !!c.family, students: ['me'], assigned: c.assigned || [], optional: c.optional || [] });
     s.nextId = 1; s.nextGroup = 2; s.active = 'me';
-    (c.assigned || []).forEach(function (id) { addAssign(s, 'me', id, 'teacher', 'g1'); });
-    (c.optional || []).forEach(function (id) { addAssign(s, 'me', id, 'teacher', 'g1', true); });
+    (c.assigned || []).forEach(function (id) { addAssign(s, 'me', id, by, 'g1'); });
+    (c.optional || []).forEach(function (id) { addAssign(s, 'me', id, by, 'g1', true); });
     s.demoJoin = { code: j.code, sid: j.sid, key: j.key, name: j.name };
     try { localStorage.setItem(KEY, JSON.stringify(s)); localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ }
     leave('#/student');
@@ -1241,10 +1353,11 @@
     var g = group('g1');
     if (!g) return;
     var before = JSON.stringify([g.name, g.assigned, g.optional, state.assigned.me || []]);
+    var by = g.family ? 'parent' : 'teacher';
     g.name = c.name || g.name; g.assigned = c.assigned || []; g.optional = c.optional || [];
     state.assigned.me = (state.assigned.me || []).filter(function (a) { return a.g !== 'g1' || g.assigned.indexOf(a.id) >= 0 || g.optional.indexOf(a.id) >= 0 || isDone('me', a.id); });
-    g.assigned.forEach(function (id) { addAssign(state, 'me', id, 'teacher', 'g1'); });
-    g.optional.forEach(function (id) { addAssign(state, 'me', id, 'teacher', 'g1', true); });
+    g.assigned.forEach(function (id) { addAssign(state, 'me', id, by, 'g1'); });
+    g.optional.forEach(function (id) { addAssign(state, 'me', id, by, 'g1', true); });
     if (JSON.stringify([g.name, g.assigned, g.optional, state.assigned.me]) === before) return;
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* no storage */ }
     paintAccount(); softRender();
@@ -1591,7 +1704,7 @@
         values +
         '<section class="write"><h2><span class="num" aria-hidden="true">2</span><label for="reflectText"' + rd('reflect') + '>Finish the thought</label></h2>' +
         '<p class="hint" id="reflectHint"' + rd('reflect') + '>Use your own words. Write at least ' + MIN_WORDS + ' words. There are no wrong answers.</p>' +
-        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' +
+        '<textarea id="reflectText" name="note" rows="4" maxlength="600" aria-describedby="reflectHint wordCount" placeholder="' + (STARTER[lv] || STARTER.middle) + '">' + esc(play.note) + '</textarea>' + talkRow() +
         '<p id="wordCount" class="wordcount' + (n >= MIN_WORDS ? ' is-ready' : '') + '" role="status" aria-live="polite">' + countText(n) + '</p></section>' +
         '<section class="rcard next readbox"><h2' + rd('reflect') + '>' + K.nextLabel + '</h2><p' + rd('reflect') + '>' + said(c.next) + '</p></section>' +
         '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
@@ -1717,7 +1830,8 @@
       (ja ? '<section class="panel ready">' + avatar(ja, 'xl') + '<div class="ready-main"><h2>' + jn + ' is ready to practice</h2>' +
         '<p>' + (assignedTo(ja.id).length ? 'We added ' + plural(assignedTo(ja.id).length, 'starter practice') + '. You can change them any time on ' + jn + '’s profile.' : 'Assign a practice on ' + jn + '’s profile, then start.') + '</p>' +
         '<button type="button" class="btn sun big" data-act="open-as" data-sid="' + ja.id + '">Start as ' + jn + ' ' + ICON.arrow + '</button>' +
-        '<p class="hint">Practicing on another device? ' + jn + '’s own code and PIN are on <a href="#/parent/' + ja.id + '">' + jn + '’s profile</a>.</p></div></section>' : '') +
+        (ACCESS || MODE === 'adult' ? '<p class="hint">Practicing on another device? ' + jn + '’s own code and PIN are on <a href="#/parent/' + ja.id + '">' + jn + '’s profile</a>.</p>'
+          : MODE === 'demo' && HAS_DB ? '<p class="hint">Practicing on ' + jn + '’s own device? <a href="#/parent/' + ja.id + '">' + jn + '’s code is on their profile</a>.</p>' : '') + '</div></section>' : '') +
       (kids.length ? '' : addForm) +
       '<div class="kids">' + kids.map(function (s) {
         var done = doneList(s.id).length, w = waiting(s.id).length, total = scopeCount(s.id), pct = total ? Math.round(done / total * 100) : 0;
@@ -1831,7 +1945,7 @@
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
         voiceField('setVoice', st.voice, ' data-sid="' + sid + '"') +
         '<p class="hint">' + fn + ' can’t change the grade level or the voice.</p>') +
-      (ACCESS || MODE === 'adult' ? accessFold(st, fn) : '') +
+      (ACCESS || MODE === 'adult' ? accessFold(st, fn) : MODE === 'demo' && HAS_DB ? famFold(st, fn) : '') +
     '</div>';
   }
 
@@ -1950,11 +2064,20 @@
     if (MODE === 'adult') {
       if (classCodes[g.id]) return classCodes[g.id];
       if (!classCodes['?' + g.id]) {
-        classCodes['?' + g.id] = 1;
-        api('POST', '/api/classes/' + encodeURIComponent(g.id) + '/code', {}).then(function (j) {
-          if (j.status === 200 && j.code) { classCodes[g.id] = j.code; softRender(); return; }
-          setTimeout(function () { delete classCodes['?' + g.id]; softRender(); }, 3000); /* a new class is still saving */
-        }, function () { setTimeout(function () { delete classCodes['?' + g.id]; }, 5000); });
+        var cid = g.id;
+        classCodes['?' + cid] = 1;
+        var ask = function (n) {
+          if (n > 80) { delete classCodes['?' + cid]; return; }
+          /* a new class is asked for once it has reached the server */
+          if (sync.timer || sync.busy) { setTimeout(function () { ask(n + 1); }, 300); return; }
+          api('POST', '/api/classes/' + encodeURIComponent(cid) + '/code', {}).then(function (j) {
+            if (j.status === 200 && j.code) { classCodes[cid] = j.code; delete classCodes['?' + cid]; codeReady(); return; }
+            if (j.status === 404 && !group(cid)) { delete classCodes['?' + cid]; return; }
+            setTimeout(function () { ask(n + 4); }, 1200);
+          }, function () { setTimeout(function () { ask(n + 8); }, 3000); });
+        };
+        flush();
+        ask(0);
       }
       return '';
     }
@@ -1967,7 +2090,7 @@
         classCodes['?' + gid] = 1;
         api('POST', '/api/demo/classes', Object.assign({ want: g.join || '' }, demoSet(g))).then(function (j) {
           var gg = group(gid);
-          if (j.status === 200 && j.code && gg) { gg.join = j.code; gg.joinToken = j.token; delete classCodes['?' + gid]; save(); softRender(); return; }
+          if (j.status === 200 && j.code && gg) { gg.join = j.code; gg.joinToken = j.token; delete classCodes['?' + gid]; save(); codeReady(); return; }
           setTimeout(function () { delete classCodes['?' + gid]; }, 5000);
         }, function () { setTimeout(function () { delete classCodes['?' + gid]; }, 5000); });
       }
@@ -1977,6 +2100,75 @@
     return g.join;
   }
   function demoSet(g) { return { name: g.name, level: classLevelOf(g), assigned: g.assigned, optional: g.optional }; }
+  /* a code just arrived: draw it, without redrawing a box someone is typing in */
+  function codeReady() {
+    var ae = document.activeElement, r = route();
+    var p = document.getElementById('joinPanel'), g = r.name === 'teacher' && r.a === 'g' && group(r.b);
+    if (p && g && !(ae && p.contains(ae))) { p.outerHTML = codePanel(g); return; }
+    var fp = document.getElementById('famPanel'), st = r.name === 'parent' && r.a && student(r.a);
+    if (fp && st && !(ae && fp.contains(ae))) { fp.outerHTML = famFold(st, esc(first(st.name))); return; }
+    softRender();
+  }
+
+  /* ───────── a child's own code, in the demo on the server ─────────
+     Like a demo class with one child: the child types the code and their first name on their own
+     device, and what they practice there shows up on this device. */
+  function famSet(st) {
+    var list = state.assigned[st.id] || [];
+    return { name: st.name, level: levelOf(st), family: true,
+      assigned: list.filter(function (a) { return !a.opt; }).map(function (a) { return a.id; }),
+      optional: list.filter(function (a) { return a.opt; }).map(function (a) { return a.id; }) };
+  }
+  function famCode(st) {
+    if (MODE !== 'demo' || !HAS_DB) return '';
+    if (st.fam && st.famToken) return st.fam;
+    var k = '?f' + st.id, sid = st.id;
+    if (!classCodes[k]) {
+      classCodes[k] = 1;
+      api('POST', '/api/demo/classes', Object.assign({ want: st.fam || '' }, famSet(st))).then(function (j) {
+        var ss = student(sid);
+        if (j.status === 200 && j.code && ss) { ss.fam = j.code; ss.famToken = j.token; delete classCodes[k]; save(); codeReady(); return; }
+        setTimeout(function () { delete classCodes[k]; }, 5000);
+      }, function () { setTimeout(function () { delete classCodes[k]; }, 5000); });
+    }
+    return '';
+  }
+  function famFold(st, fn) {
+    var c = famCode(st);
+    return '<div id="famPanel">' + fold('famcode', fn + '’s own code', 'For practicing on ' + fn + '’s own phone, tablet or computer. What ' + fn + ' practices there shows up here.',
+      (c ? codeBoxes(c) : '<p class="join-code is-wait">Making ' + fn + '’s code…</p>') +
+      '<ol class="join-steps"><li>On ' + fn + '’s device, go to <strong>' + esc(siteHost()) + '</strong></li><li>Tap <strong>I have a code</strong></li><li>Type <strong>' + (c || 'the code') + '</strong> and ' + fn + '’s first name</li></ol>' +
+      (c ? '<div class="join-qr">' + CRQR.svg(joinLink(c), { label: 'QR code for ' + fn + '’s code' }) + '<p>Or scan it on ' + fn + '’s device</p></div>' : ''), true) + '</div>';
+  }
+  /* what a child practiced on their own device: theirs wins when it has more tries, or the same tries and is newer */
+  function mergeFam(st, list) {
+    var mine = state.progress[st.id] || (state.progress[st.id] = {}), changed = false;
+    list.forEach(function (x) {
+      var p = x.progress || {};
+      Object.keys(p).forEach(function (id) {
+        var a = mine[id], b = p[id];
+        if (!b || !(b.tries || []).length) return;
+        var na = a ? (a.tries || []).length : 0, nb = b.tries.length, last = function (x) { return String(((x.tries || [])[(x.tries || []).length - 1] || {}).at || ''); };
+        if (!a || nb > na || (nb === na && last(b) >= last(a) && JSON.stringify(a) !== JSON.stringify(b))) { mine[id] = b; changed = true; }
+      });
+    });
+    return changed;
+  }
+  function famPoll() {
+    pollTimer = setTimeout(function () {
+      var kids = state.students.filter(function (x) { return x.fam && x.famToken; });
+      if (!kids.length || document.visibilityState === 'hidden') { pollClass(route()); return; }
+      var left = kids.length, changed = false;
+      kids.forEach(function (st) {
+        api('POST', '/api/demo/classes/' + encodeURIComponent(st.fam) + '/sync', Object.assign({ token: st.famToken }, famSet(st))).then(function (j) {
+          if (j.status === 404) { st.famToken = ''; changed = true; }
+          else if (j.status === 200 && mergeFam(st, j.students || [])) changed = true;
+          end();
+        }, end);
+      });
+      function end() { if (--left) return; if (changed) { save(); softRender(); } pollClass(route()); }
+    }, 3500);
+  }
   /* students who joined a demo class from their own devices: add them to the class, with their practice */
   function mergeDemo(g, list) {
     var changed = false, lvl = classLevelOf(g);
@@ -2064,6 +2256,7 @@
   /* while a class page or its board is open, students who join show up within a few seconds */
   function pollClass(r) {
     clearTimeout(pollTimer); pollTimer = 0;
+    if (!PEEK && MODE === 'demo' && HAS_DB && !joinedDemo() && r.name === 'parent') { famPoll(); return; }
     if (PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board')) return;
     if (MODE === 'demo') { demoPoll(r); return; }
     if (MODE !== 'adult') return;
@@ -2386,7 +2579,16 @@
       case 'back':
         if (trail.length > 1) { e.preventDefault(); history.back(); }
         break;
+      case 'speed':
+        speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+        try { localStorage.setItem('choiceLab.speed', String(speed)); } catch (err) { /* for this visit only */ }
+        Voice.setSpeed();
+        break;
+      case 'talk':
+        if (Talk.on) Talk.stop(); else Talk.start();
+        break;
       case 'speak':
+        Talk.halt();
         var key = el.getAttribute('data-speak'), items = [];
         Array.prototype.forEach.call(document.querySelectorAll('[data-read="' + key + '"]'), function (x) {
           if (x.getAttribute('data-say')) items.push(x.getAttribute('data-say'));
@@ -2667,6 +2869,7 @@
     if (e.target.id !== 'reflectText' || !play) return;
     play.note = e.target.value;
     paintReflect();
+    if (!Talk.on) Talk.paint();
   });
   document.addEventListener('submit', function (e) {
     var f = e.target;

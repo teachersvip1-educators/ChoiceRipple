@@ -1520,6 +1520,7 @@ body[data-mode="student"] .roles a[data-nav="parent"], body[data-mode="student"]
 
 /* ───────── the front page: three ways in ───────── */
 .who3 { display: grid; gap: 10px; margin-top: 22px; max-width: 540px; }
+.who3 .who-pick { margin-bottom: 0; max-width: none; }
 .who-pick { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 16px; background: linear-gradient(180deg, var(--card-hi), var(--card-lo)); border: 1.5px solid var(--line-2); color: var(--ink); text-decoration: none; box-shadow: var(--shadow); transition: transform .15s, border-color .15s; }
 .who-pick:hover, .who-pick:focus-visible { border-color: var(--violet-bright); transform: translateY(-1px); }
 .who-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -1597,3 +1598,25 @@ body.on-board .top, body.on-board .foot, body.on-board .modebar { display: none;
 .first-add { border: 1.5px solid var(--violet-line); }
 @media (max-width: 560px) { .ready { flex-direction: column; align-items: flex-start; } }
 .signin-form [hidden] { display: none !important; }
+
+/* read-aloud speed, beside each Listen button */
+.speak-set { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.speed { min-height: 44px; min-width: 54px; padding: 7px 10px; border-radius: 99px; border: 1px solid var(--line-2); background: rgba(var(--veil), .06); font: 800 14px/1 var(--font); color: var(--ink); box-shadow: var(--edge); cursor: pointer; transition: border-color .15s, color .15s; }
+.speed:hover { border-color: var(--violet-bright); color: var(--hi); }
+.speed.is-changed { border-color: var(--violet-bright); color: var(--violet-ink); }
+:root[data-theme="light"] .speed.is-changed { color: #4b38c9; }
+.cmp-head .speak-set { margin-top: 24px; }
+
+/* talk instead of typing the reflection */
+.talk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 12px; }
+.talk { display: inline-flex; align-items: center; gap: 8px; min-height: 50px; padding: 10px 20px 10px 15px; border-radius: 99px; border: 1.5px solid var(--violet-bright); background: rgba(140, 115, 255, .14); color: var(--ink); font-weight: 800; font-size: 16px; cursor: pointer; transition: background .15s; }
+.talk svg { color: var(--violet-bright); flex: none; }
+.talk:hover { background: rgba(140, 115, 255, .24); }
+.talk.is-on { background: var(--grad); color: #fff; border-color: transparent; animation: talkPulse 1.4s ease-in-out infinite; }
+.talk.is-on svg { color: #fff; }
+@keyframes talkPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(140, 115, 255, .55); } 50% { box-shadow: 0 0 0 9px rgba(140, 115, 255, 0); } }
+@media (prefers-reduced-motion: reduce) { .talk.is-on { animation: none; } }
+.talk-status { flex: 1 1 220px; font-size: 15px; color: var(--ink-2); }
+.talk-status:empty { display: none; }
+.talk-tip { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 15px; color: var(--ink-2); }
+.talk-tip svg { color: var(--violet-bright); flex: none; }

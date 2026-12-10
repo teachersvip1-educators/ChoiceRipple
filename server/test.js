@@ -395,6 +395,11 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
       'the teacher’s demo page sees who joined and their practice, never their key');
     r = await dk1('POST', '/api/demo/join/HWZW8', { sid: dj.sid, key: dj.key });
     ok(r.json.class.assigned.indexOf('heated') >= 0, 'a practice the teacher adds reaches the student’s device');
+    ok(dj.class.family === false, 'a demo class says it is a class');
+    r = await demoT('POST', '/api/demo/classes', { name: 'Sam', level: 'upper', assigned: ['joke'], optional: [], family: true });
+    const famC = r.json && r.json.code;
+    r = await dk2('POST', '/api/join', { code: famC, name: 'Sam' });
+    ok(r.status === 200 && r.json.demo && r.json.class.family === true && r.json.class.level === 'upper', 'a demo child’s own code joins as family, at the child’s level');
 
     /* ───── School Plan enquiries ───── */
     const enq = client();

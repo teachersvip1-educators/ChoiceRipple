@@ -47,6 +47,14 @@ window.CRConfig = {
      false  The outcome is shown straight away, as before. */
   sportsGame: true,
 
+  /* Talk instead of typing: a "Talk instead of typing" button under the reflection box. The student
+     speaks and their words appear in the box, where they can fix them.
+     true   Shown in browsers that can turn speech into words (Chrome, Edge, Safari). Chrome and Edge
+            send the recording to Google or Microsoft to do this; Safari uses Apple's dictation.
+            Elsewhere, phones show a tip to use the microphone on the keyboard.
+     false  No button and no tip: students type their reflection. */
+  talkToAnswer: true,
+
   /* Which Bible the scripture links on faith-based scenarios open (at bible.com).
      ''     Automatic: NIrV (a children's version) for K–5, NIV for the older levels.
      Or one of: 'NIV', 'NIRV', 'KJV', 'NKJV', 'ESV', 'NLT'. */
