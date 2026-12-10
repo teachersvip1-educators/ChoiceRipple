@@ -999,7 +999,7 @@
     var s = D.scenario(id);
     return '<article class="pcard"' + topicVars(s.topic) + '><div class="pcard-top">' + art(id, 'art-card') + chip(s.topic) + '</div>' +
       '<div class="pcard-body"><h3>' + esc(s.title) + '</h3><p>' + esc(s.ask) + '</p>' +
-      '<a class="btn small ghost" href="#/preview/' + id + '">See how it works</a></div></article>';
+      '<a class="btn small primary" href="#/preview/' + id + '">Try a scenario ' + ICON.arrow + '</a></div></article>';
   }
   function groupTabs(act, cur, withAll) {
     var tabs = (withAll ? [{ id: 'all', name: 'All ' + D.scenarios.length }] : []).concat(D.groups);
@@ -1018,22 +1018,16 @@
     return '<a class="who-pick who-' + k + '" href="' + c.href + '"><span class="who-txt"><strong>' + c.t + '</strong><span>' + c.p + '</span></span>' + ICON.arrow + '</a>';
   }
   function viewHome() {
-    var f = D.scenario(D.featured[0]);
     return '<div class="page">' +
-      '<section class="hero">' +
+      '<section class="hero solo">' +
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For elementary &amp; middle school students, and the adults who support them</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="who3">' + whoCard('teacher') + whoCard('parent') + whoCard('code') + '</div>' +
           (MODE === 'guest' ? '<p class="who3-login">Already have an account? <a href="#/login">Log in</a></p>' : '') + '</div>' +
-        '<div class="hero-stage"><div class="stage-bg">' + rings('live', 9) + '</div><aside class="hero-demo" aria-label="Sample practice">' +
-          '<div class="demo-head">' + art(f.id, 'art-card') + '<div>' + chip(f.topic) + '<h2>' + esc(f.title) + '</h2><p class="place">' + ICON.pin + esc(f.place) + '</p></div></div>' +
-          '<p class="demo-ask">' + esc(f.ask) + '</p>' +
-          '<ul class="demo-choices">' + f.choices.map(function (c, i) { return '<li><span class="key">' + 'ABC'[i] + '</span>' + esc(c.label) + '</li>'; }).join('') + '</ul>' +
-          '<a class="btn primary block" href="#/preview/' + f.id + '">See how it works ' + ICON.arrow + '</a>' +
-        '</aside></div>' +
       '</section>' +
 
+      '<div class="block-head how-head"><h2>See how it works</h2><p>Every practice has five short steps.</p></div>' +
       '<section class="steps3 five" aria-label="How a practice works">' +
         '<div class="step3"><span class="num">1</span><div><h3>Situation</h3><p>A short real-life moment with a picture. Listen reads it aloud.</p></div></div>' +
         '<div class="step3"><span class="num">2</span><div><h3>Your choice</h3><p>Three honest options, each with a picture of what it looks like.</p></div></div>' +
