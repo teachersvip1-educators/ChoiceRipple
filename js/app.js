@@ -1136,7 +1136,7 @@
   function viewHome() {
     return '<div class="page">' +
       '<section class="hero solo">' +
-        '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' For elementary &amp; middle school students, and the adults who support them</p>' +
+        '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' BUILD CONFIDENCE FOR REAL-LIFE CHOICES</p>' +
           '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="who3">' + whoCard('teacher') + whoCard('parent') + whoCard('code') + '</div>' +

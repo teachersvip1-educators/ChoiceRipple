@@ -5,6 +5,7 @@
           node tools/check-packs.js --quiet    errors only, no warnings
 
    A pack is one topic's scenarios, in one file: js/packs/<topic id>.js, which is
+   (for one of the first twelve topics in js/data.js, a pack adds a few more scenarios to it)
    CRData.pack({ "topic": "...", "scenarios": [ ... ] });  with plain JSON inside the brackets.
    Each scenario carries its own `levels` (the wording for the other grade levels).
 
@@ -73,8 +74,9 @@ function existing() {
   const run = f => vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
   run('js/data.js');
   run('js/data-faith.js');
+  const first = ctx.CRData.allTopics.map(t => t.id);   // the first twelve: a pack only adds a few to these
   if (fs.existsSync(path.join(ROOT, 'js/topics-more.js'))) run('js/topics-more.js');
-  return { topics: (ctx.CRData.allTopics || ctx.CRData.topics).map(t => ({ id: t.id, group: t.group })), scenarios: ctx.CRData.scenarios.map(s => ({ id: s.id, title: s.title, verse: s.verse && s.verse.usfm })) };
+  return { topics: (ctx.CRData.allTopics || ctx.CRData.topics).map(t => ({ id: t.id, group: t.group, first: first.indexOf(t.id) >= 0 })), scenarios: ctx.CRData.scenarios.map(s => ({ id: s.id, title: s.title, verse: s.verse && s.verse.usfm })) };
 }
 
 const sentences = t => String(t).replace(/[“”]/g, '').split(/(?<=[.!?…])\s+/).filter(Boolean);
@@ -91,7 +93,7 @@ function check(pack, file, base, seen, quiet) {
   const need = faith ? ['early', 'upper', 'high', 'adult'] : ['early', 'upper'];
   const list = pack.scenarios;
   if (!Array.isArray(list) || !list.length) { E(name, 'no scenarios'); return { errs, warns }; }
-  if (list.length !== 10) W(name, list.length + ' scenarios (a pack has 10)');
+  if (list.length !== 10 && !topic.first) W(name, list.length + ' scenarios (a pack has 10)');
 
   function prose(where, field, lv, t) {
     if (typeof t !== 'string' || !t.trim()) return E(where, lv + ' ' + field + ' is missing');
