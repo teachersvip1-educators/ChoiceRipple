@@ -1115,7 +1115,7 @@
     var s = D.scenario(id);
     return '<article class="pcard"' + topicVars(s.topic) + '><div class="pcard-top">' + art(id, 'art-card') + chip(s.topic) + '</div>' +
       '<div class="pcard-body"><h3>' + esc(s.title) + '</h3><p>' + esc(s.ask) + '</p>' +
-      '<a class="btn small primary" href="#/preview/' + id + '">Try a scenario ' + ICON.arrow + '</a></div></article>';
+      '<a class="btn small primary" href="#/preview/' + id + '">Try this practice ' + ICON.arrow + '</a></div></article>';
   }
   function groupTabs(act, cur, withAll) {
     var tabs = (withAll ? [{ id: 'all', name: 'All ' + D.scenarios.length }] : []).concat(D.groups);
@@ -1143,6 +1143,9 @@
           (MODE === 'guest' ? '<p class="who3-login">Already have an account? <a href="#/login">Log in</a></p>' : '') + '</div>' +
       '</section>' +
 
+      '<section class="block"><div class="block-head"><h2>Preview a practice</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
+        '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>' +
+
       '<div class="block-head how-head"><h2>See how it works</h2><p>Every practice has five short steps.</p></div>' +
       '<section class="steps3 five" aria-label="How a practice works">' +
         '<div class="step3"><span class="num">1</span><div><h3>Situation</h3><p>A short real-life moment with a picture. Listen reads it aloud.</p></div></div>' +
@@ -1151,9 +1154,6 @@
         '<div class="step3"><span class="num">4</span><div><h3>Reflect</h3><p>Write why you chose it and what you’d do next time, in 10 words or more.</p></div></div>' +
         '<div class="step3"><span class="num">5</span><div><h3>Complete</h3><p>A message for that choice, Courage Credits, and the next practice.</p></div></div>' +
       '</section>' +
-
-      '<section class="block"><div class="block-head"><h2>Try a scenario</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
-        '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>' +
 
       '<section class="panel libcta"><div><h2>' + D.scenarios.length + ' scenarios across ' + D.topics.length + ' topics</h2>' +
         '<p>Students see only the practices assigned to them, plus any optional ones a parent or teacher makes available. Parents and teachers can browse everything.</p>' +

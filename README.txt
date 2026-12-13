@@ -209,7 +209,8 @@ before this was added show no time.
 
 How it works
 ------------
-Home     "See how it works" previews a scenario without saving anything.
+Home     "Preview a practice" (above "See how it works") lets visitors try
+         a scenario right away without saving anything.
          Two free previews: one Everyday Life, one Faith-based.
 Student  Pick a profile -> Up next. Each practice has five steps, and a
          student has to finish each one before the next opens:
