@@ -27,6 +27,7 @@ CRData.addTopics([
   { id: 'adults', group: 'everyday', name: 'Teachers, coaches and other adults', short: 'Teachers & coaches', bg: '#fbe3dc', ink: '#9c3f2b' },
   { id: 'time', group: 'everyday', name: 'Time and keeping promises', short: 'Time & promises', bg: '#f4e0f1', ink: '#7a3774' },
   { id: 'sharing', group: 'everyday', name: 'Sharing and borrowing', short: 'Sharing & borrowing', bg: '#f3e4d4', ink: '#7a4719' },
+  { id: 'risky', group: 'everyday', name: 'Peer pressure and risky choices', short: 'Peer pressure & risky choices', bg: '#dcecf7', ink: '#225682' },
   /* ───────── Faith and Spiritual Growth ───────── */
   { id: 'thanks', group: 'faith', name: 'Gratitude and contentment', short: 'Gratitude & contentment', bg: '#d9eef0', ink: '#1c5f6b' },
   { id: 'generosity', group: 'faith', name: 'Generosity and giving', short: 'Generosity & giving', bg: '#e8e3f6', ink: '#54428f' },

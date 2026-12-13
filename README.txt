@@ -62,9 +62,9 @@ img/                The ChoiceLabs logo: the header logo (logo-header-dark.png
 server/test.js      npm test
 railway.json        How Railway starts and checks the server
 
-The library: 548 scenarios in 62 topics
+The library: 568 scenarios in 63 topics
 ----------------------------------------
-Everyday Life (282 scenarios, 33 topics)
+Everyday Life (302 scenarios, 34 topics)
   The first eight topics, 4 scenarios each:
     Bullying and exclusion · Conflict and anger ·
     Friendship and peer pressure · Digital choices and social media ·
@@ -83,6 +83,10 @@ Everyday Life (282 scenarios, 33 topics)
     Neighbors and community · Loss and disappointment ·
     Rumors and secrets · Teachers, coaches and other adults ·
     Time and keeping promises · Sharing and borrowing
+  Peer pressure and risky choices, 10 scenarios: dares, sneaking off,
+    groups that recruit kids, fights, stealing and scams.
+  Friendship, Conflict, Honesty, Digital and Safety also have 2 more
+    scenarios each on those subjects.
 Faith and Spiritual Growth (266 scenarios, 29 topics)
   The first four topics, 4 scenarios each:
     Fear and trusting God · Prayer and patience ·
