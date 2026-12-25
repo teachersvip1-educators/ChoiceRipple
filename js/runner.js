@@ -47,7 +47,7 @@
     // Resolve single-finger control taps on touchend, including the results screen.
     let tap;
     root.addEventListener('touchstart',e=>{
-      const control=e.target.closest('button,.prompt b');
+      const control=e.target.closest('button');
       tap=control && e.touches.length===1?{control,start:e.touches[0]}:null;
     },{passive:true});
     root.addEventListener('touchmove',e=>{
@@ -87,13 +87,13 @@
           <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
         </svg>
         <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>${result?(result.record?'New best!':'Good practice.'):'Campus Rush'}</h1>
-        <p>${result?.message || 'Run as far as you can. Jump hurdles and tap or steer toward the better choice.'}</p>
+        <p>${result?.message || 'Run as far as you can. Jump hurdles and steer toward the better choice.'}</p>
         <div class="rush-score">${result?result.score.toLocaleString()+' points · '+result.correct+' in a row':'Every 3 better choices boosts your score multiplier'}</div>
         <div class="stats">${result?`<strong>${result.distance} m<small>Distance</small></strong><strong>★ ${result.reward}<small>Credits</small></strong><strong>${result.correct}<small>Better choices</small></strong>`:
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
         <p>${result?result.hops+(result.hops===1?' jump · ':' jumps · '):''}Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
         <button class="launch">${left?(result?'Play again':'Start run'):'Back to practice'}</button>
-        <p>${reason || 'Swipe up or tap the middle to jump. Swipe sideways or tap either side to move. Best score · '+Number(data.high||0).toLocaleString()}</p>
+        <p>${reason || 'Swipe left or right to change lanes. Swipe up to jump. Best score · '+Number(data.high||0).toLocaleString()}</p>
         <small>★ ${total} Courage Credits · ${next?(next-total)+' to next unlock':'All unlocked'}</small>
         <progress value="${total}" max="${next||80}"></progress>
         <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${total<prices[i]?'disabled':''} aria-pressed="${!!gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${total<prices[i]?'★ '+prices[i]:gear[i]?'✓ On':'Equip'}</small></button>`).join('')}</div>
@@ -109,12 +109,12 @@
       if(starting)return;
       starting=true;cue(270,720,.25);
       try{
-        const {course}=await import('./course.mjs');
+        const {course}=await import('./course.mjs?v=coin-pass');
         if(!root.open)return;
         const r=read();
         if(!r.left)return menu();
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
-          <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output><div class="pad"><button aria-label="Left">‹</button><button aria-label="Right">›</button><button aria-label="Jump">↑<small>Jump</small></button></div>`;
+          <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
         world=course(root,r.data.gear||[]);
         play(r);
       }catch(error){
@@ -146,7 +146,7 @@
         if(!deck.length)deck=pool.slice();
         const s=deck[Math.floor(Math.random()*deck.length)];
         event={type,at:d+(type==='gate'?speed()*5:type==='coins'?16:speed()*Math.max(1.25,2.35-d/720)),
-          lane:type==='jump'?lane:step===1?0:Math.floor(Math.random()*3)-1,taken:0,good:Math.random()<.5?0:1,s};
+          lane:type==='jump'?lane:step===1?0:Math.floor(Math.random()*3)-1,passed:0,picked:0,good:Math.random()<.5?0:1,s};
         if(type==='jump'){
           event.lanes=[lane];
           if(d>190 && Math.random()<.65)event.lanes.push(lane===0?(Math.random()<.5?-1:1):0);
@@ -167,7 +167,7 @@
           prompt.querySelectorAll('b').forEach((el,i)=>{
             el.textContent=(i?'':'← ')+event.labels[i]+(i?' →':'');
             el.className=event.good===i?'helpful':'rough';
-            el.onclick=()=>{if(!paused){lane=i?1:-1;cue(190,90,.09);}};
+
           });
         }else prompt.textContent=type==='jump'?(event.lanes.length===3?'Jump the full barrier!':'Jump or switch lanes'):collected>=9?'Credit goal reached · Keep going!':'Collect stars · 3 stars earn 1 credit';
       }
@@ -202,46 +202,28 @@
       function hide(){if(document.hidden&&!paused)toggle();}
       document.addEventListener('visibilitychange',hide);
       window.addEventListener('keydown',key);
-      root.querySelectorAll('.pad button').forEach((b,i)=>b.onclick=()=>move(i));
-      // One gesture can cross both lanes. Handle the first movement before release.
-      let touch, suppressClick=false;
+      // One swipe makes one move, even when a finger travels across the screen.
+      let touch;
       function gesture(e){
         if(!touch || e.pointerId!==touch.id || paused)return;
         const dx=e.clientX-touch.x,dy=touch.y-e.clientY;
-        if(dy>18 && dy>Math.abs(dx)){
-          move(2);touch.used=true;touch.y=e.clientY;touch.x=e.clientX;
-        }else if(Math.abs(dx)>(touch.used?54:18) && Math.abs(dx)>Math.abs(dy)){
-          move(dx>0?1:0);touch.used=true;touch.x=e.clientX;touch.y=e.clientY;
-        }else if(dy< -18)touch.used=true;
+        if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;
+        touch=null;
+        if(Math.abs(dx)>Math.abs(dy))move(dx>0?1:0);
+        else if(dy>0)move(2);
       }
       root.onpointerdown=e=>{
-        suppressClick=false;
-        if(paused || !e.isPrimary || e.button!==0 || e.target.closest('.hud,article'))return;
-        touch={id:e.pointerId,x:e.clientX,y:e.clientY,used:false};
-        e.target.setPointerCapture?.(e.pointerId);
+        if(paused || !e.isPrimary || e.button!==0 || e.target.closest('button,article'))return;
+        touch={id:e.pointerId,x:e.clientX,y:e.clientY};
+        root.setPointerCapture?.(e.pointerId);
       };
       root.onpointermove=gesture;
       root.onpointercancel=()=>{touch=null;};
-      root.onpointerup=e=>{
-        if(!touch || e.pointerId!==touch.id)return;
-        gesture(e);
-        suppressClick=touch.used;
-        if(!touch.used && !e.target.closest('button,.prompt b')){
-          const rect=root.getBoundingClientRect(), u=(e.clientX-rect.left)/rect.width;
-          move(u<.35?0:u>.65?1:2);
-        }
-        touch=null;
-      };
-      function blockSwipeClick(e){
-        if(suppressClick && e.detail){e.stopPropagation();e.preventDefault();}
-        suppressClick=false;
-      }
-      root.addEventListener('click',blockSwipeClick,true);
+      root.onpointerup=e=>{gesture(e);if(touch?.id===e.pointerId)touch=null;};
       stop=()=>{
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown',key);
         document.removeEventListener('visibilitychange',hide);
-        root.removeEventListener('click',blockSwipeClick,true);
         root.onpointercancel=root.onpointermove=root.oncancel=root.onpointerdown=root.onpointerup=null;
         world.dispose();stop=null;
       };
@@ -259,13 +241,14 @@
         frame=requestAnimationFrame(tick);
         if(paused)return;
         const dt=last?Math.min(.06,(now-last)/1000):0;
+        const prevD=d,prevX=x,prevY=y;
         last=now;d+=speed()*dt;
         x+=(lane*2.2-x)*Math.min(1,dt*14);
         jump=Math.max(0,jump-dt);
         y=9*jump*(.86-jump);
         if(event.type==='gate' && lane===0 && d>event.at-4){
           d=event.at-4;
-          if(!event.waiting){event.waiting=true;cheer('Choose left or right');}
+          if(!event.waiting){event.waiting=true;cheer('Swipe left or right');}
         }
         const stage=Math.floor(d/400);
         if(stage!==zone){
@@ -276,11 +259,18 @@
         route.lastChild.value=d%400;
         const delta=d-event.at;
         if(event.type==='coins'){
-          while(event.taken<6 && delta>=2*event.taken){
-            if(Math.abs(x-event.lane*2.2)<1.05 && y<1.25){collected++;cue(840+event.taken*70,1550,.11);award(10);bonus=.36;if(collected%3===0 && collected<=9)cheer('+1 Courage Credit');}
-            event.taken++;
+          // Test at the instant the runner crosses each coin, even on slow frames.
+          while(event.passed<6 && delta>=2*event.passed){
+            const i=event.passed++;
+            const t=(event.at+2*i-prevD)/(d-prevD);
+            const lateral=prevX+(x-prevX)*t-event.lane*2.2;
+            const height=prevY+(y-prevY)*t;
+            if(Math.abs(lateral)>.56 || height>1.02)continue;
+            event.picked|=1<<i;
+            collected++;cue(840+i*70,1550,.11);award(10);bonus=.36;
+            if(collected%3===0 && collected<=9)cheer('+1 Courage Credit');
           }
-          if(event.taken===6)next();
+          if(event.passed===6)next();
         }else if(delta>=0){
           if(event.type==='jump'){
             if(y>=.8){hops++;cue(470,760);award(25);cheer('Nice hop!');}

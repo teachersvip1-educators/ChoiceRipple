@@ -136,7 +136,7 @@ export function course(root, gear) {
   const orb=shape(scene,0xffefac,-13,12,-48,9,9,9,ball);
   orb.material.emissive.setHex(0xffbe55);
   // Reuse the sign textures, repainting once per choice gate.
-  let lastGate;
+  let lastGate,coinRow;
   const signs=[];
   function paint({canvas,texture},label,good){
     const ctx=canvas.getContext('2d');
@@ -218,9 +218,13 @@ export function course(root, gear) {
         barrier.visible=event.type==='jump' && i<event.lanes.length;
         if(barrier.visible)barrier.position.set(event.lanes[i]*2.2,0,d-event.at);
       });
+      // The next obstacle may already be active while missed coins pass the camera.
+      if(event.type==='coins')coinRow=event;
       coins.forEach((coin,i)=>{
-        coin.visible=event.type==='coins' && i>=event.taken;
-        coin.position.set(event.lane*2.2,.9,d-event.at-i*2);
+        if(!coinRow){coin.visible=false;return;}
+        const z=d-coinRow.at-i*2;
+        coin.visible=z<7 && !(coinRow.picked & (1<<i));
+        coin.position.set(coinRow.lane*2.2,.9,z);
         coin.rotation.y=d*.32;
       });
       if(event.type==='gate' && event!==lastGate){
