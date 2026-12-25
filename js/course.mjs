@@ -135,11 +135,41 @@ export function course(root, gear) {
   scene.add(barriers[1],barriers[2]);
   const orb=shape(scene,0xffefac,-13,12,-48,9,9,9,ball);
   orb.material.emissive.setHex(0xffbe55);
+  // Reuse the sign textures, repainting once per choice gate.
+  let lastGate;
+  const signs=[];
+  function paint({canvas,texture},label,good){
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle=good?'#006551':'#a52543';
+    ctx.fillRect(0,0,768,320);
+    ctx.fillStyle='#fff';ctx.textBaseline='middle';ctx.textAlign='center';
+    let rows,size;
+    for(size=68;size>=20;size-=2){
+      ctx.font='800 '+size+'px system-ui';
+      rows=[''];
+      for(const word of label.split(/\s+/)){
+        const line=(rows.at(-1)+' '+word).trim();
+        if(ctx.measureText(line).width>716)rows.push(word);
+        else rows[rows.length-1]=line;
+      }
+      if(rows.length*size*1.14<296)break;
+    }
+    rows.forEach((line,i)=>ctx.fillText(line,384,160+(i-(rows.length-1)/2)*size*1.14,716));
+    texture.needsUpdate=true;
+  }
   const gates=[-1,1].map(s=>{
     const g=group(scene,s*1.67);
     for(const x of [-1.57,1.57])shape(g,white,x,1.5,0,.11,3,.15);
     shape(g,white,0,3,0,3.25,.48,.18);
     shape(g,white,0,.04,0,3.1,.04,1.2);
+    const canvas=document.createElement('canvas');
+    canvas.width=768;canvas.height=320;
+    const texture=new T.CanvasTexture(canvas);
+    texture.colorSpace=T.SRGBColorSpace;
+    const panel=new T.Mesh(new T.PlaneGeometry(3.18,1.325),new T.MeshBasicMaterial({map:texture}));
+    panel.position.set(0,3.22,.12);
+    g.add(panel);
+    signs.push({canvas,texture,panel});
     return g;
   });
   return {
@@ -193,15 +223,20 @@ export function course(root, gear) {
         coin.position.set(event.lane*2.2,.9,d-event.at-i*2);
         coin.rotation.y=d*.32;
       });
+      if(event.type==='gate' && event!==lastGate){
+        signs.forEach((sign,i)=>paint(sign,event.labels[i],event.good===i));
+        lastGate=event;
+      }
       gates.forEach((gate,i)=>{
         gate.visible=event.type==='gate';
-        gate.position.z=d-event.at;
-        gate.children.forEach(m=>m.material=gateColors[event.good===i?0:1]);
+        const remaining=Math.max(0,event.at-d);
+        gate.position.z=-remaining*50/(50+remaining);
+        gate.children.forEach(m=>{if(m!==signs[i].panel)m.material=gateColors[event.good===i?0:1];});
       });
       renderer.render(scene,camera);
     },
     dispose(){
-      observer.disconnect();gateColors.forEach(m=>m.dispose());
+      observer.disconnect();signs.forEach(({panel,texture})=>{panel.geometry.dispose();panel.material.dispose();texture.dispose();});gateColors.forEach(m=>m.dispose());
       batches.forEach(({mesh})=>{mesh.dispose();mesh.material.dispose();});
       mats.forEach(m=>m.dispose()); cube.dispose(); ball.dispose(); renderer.dispose();
     }

@@ -1445,7 +1445,12 @@
     const day = new Date().toDateString();
     const pool = assignedTo(st.id).map(a => D.scenario(a.id)).filter(s =>
       s && D.topic(s.topic).group === 'everyday' && isDone(st.id, s.id));
-    const today = pool.filter(s => {
+    const recent = pool.filter(s => {
+      const r = p[s.id], last = r.tries.at(-1);
+      return last.note && Date.now() - Date.parse(r.finishedAt || last.at) < 7 * DAY &&
+        s.choices.some(c => c.kind === 'strong') && s.choices.some(c => c.kind === 'risky' || c.kind === 'mixed');
+    });
+    const today = recent.filter(s => {
       const r = p[s.id];
       return new Date(r.finishedAt || r.tries.at(-1).at).toDateString() === day && r.tries.at(-1).note;
     });
@@ -1458,7 +1463,7 @@
       !today.length ? 'Finish or repeat an assigned Everyday Life practice with a reflection today.' :
       used >= limit ? 'All done for today. Practice again tomorrow.' : '';
     const target = limit && (current || pending[0] || (used < limit && !today.length && pool[0]?.id));
-    return {day, data, used, target, pool: today, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
+    return {day, data, used, target, pool: recent, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
   }
   function runnerCard(st) {
     const r = runnerState(st);

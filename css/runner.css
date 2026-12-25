@@ -65,3 +65,11 @@
 .runner:has(article:only-child){background:radial-gradient(ellipse at top,#7662dc,#12142e 75%)}
 @media(max-height:730px){.runner .rush-art{height:68px;margin-bottom:7px}.runner article p{margin:8px 0;font-size:14px}.runner .stats>*{padding:7px 2px}}
 @media(max-height:520px){.runner .rush-art{display:none}.runner .combo{top:76%}}
+.runner:has(canvas):not(:has(article)),.runner:has(canvas) .pad button,.runner .prompt b{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.runner .prompt b.helpful{background:#006551;border:1px solid #53edc7}
+.runner .prompt b.rough{background:#a52543;border:1px solid #ff9bb1}
+.runner .hud{gap:5px}
+.runner .hud button,.runner .hud b{padding:10px 8px}
+.runner .hud button{min-width:40px}
+.runner .combo{font-size:clamp(10px,3vw,13px)}
+@media(max-width:360px){.runner .hud{font-size:12px}}
