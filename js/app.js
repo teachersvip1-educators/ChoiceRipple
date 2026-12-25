@@ -1427,7 +1427,7 @@
   }
   function runnerCard(st) {
     const r = runnerState(st);
-    return '<section class="run-card"><div><small>REVIEW ACTIVITY</small><h2>ChoiceLabs Runner</h2>' +
+    return '<section class="run-card"><div><small>REVIEW ACTIVITY</small><h2>ChoiceLabs Runner</h2><p>Campus Rush · Endless course</p>' +
       (r.reason || plural(r.left, 'run') + ' left today · Best ' + (r.data.best || 0) + ' m') +
       '</div><button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Open runner') + '</button></section>';
   }

@@ -1,5 +1,4 @@
 import * as T from '/runner-lib/three.module.min.js';
-
 export function course(root, gear) {
   const renderer = new T.WebGLRenderer({antialias:true});
   root.prepend(renderer.domElement);
@@ -44,6 +43,7 @@ export function course(root, gear) {
     const cloud=group(scene,(i-3)*12,8+(i%3)*3,-35-i%2*10);
     for(let j=-1;j<=1;j++)shape(cloud,white,j*2,-Math.abs(j)*.8,0,5,2.7,3,ball);
   }
+  // Each district uses the same recycled blocks with its own landmarks.
   const blocks = Array.from({length:10},(_,i)=>{
     const b=group(scene);
     for(const s of [-1,1]){
@@ -56,12 +56,30 @@ export function course(root, gear) {
         shape(b,white,s*3.7,3.78,-3,.6,.18,.4);
         continue;
       }
+      const park=group(b,s*8,0,-2);
+      park.userData.zone=1;
+      shape(park,0x88543b,0,1.5,0,.5,3,.5);
+      shape(park,0xff8ea0,0,3.5,0,4,4,4,ball);
+      for(const z of [-2,2])shape(park,0x33925a,-s,.44,z,2,.95,2,ball);
+      const stands=group(b,s*7,0,-2);
+      stands.userData.zone=3;
+      for(let k=0;k<6;k++)shape(stands,k%2?0x4457bf:white,s*k,k*.63,0,1,.7,8);
+      shape(stands,white,0,2,0,.09,4,.09);
+      shape(stands,0xff4b52,0,3.6,.7,.1,.8,1.4);
       const school = group(b,s*10,0,-3);
+      school.userData.school=true;
       shape(school,[0xeb9571,0xffd38e,0xffecd2][i%3],0,2,0,6,4,6);
       shape(school,0x38618b,0,4,0,6.4,.35,6.4);
       for(const y of [1.15,2.95]) for(const z of [-1.8,0,1.8])
         shape(school,0x41749b,-s*3,y,z,.08,1,1.25);
       shape(school,navy,0,1,3,1.6,2,.1);
+      const tower=group(b,s*10,4,-3);
+      tower.userData.zone=2;
+      shape(tower,0xde7051,0,1.4,0,5,3,5);
+      shape(tower,0x384882,0,3,0,5.5,.4,5.5);
+      shape(tower,white,-s*2.55,1.5,0,.18,2.1,2.1,ball);
+      shape(tower,navy,-s*2.68,1.85,0,.1,.72,.11);
+      shape(tower,navy,-s*2.68,1.5,.24,.1,.11,.48);
     }
     if(i%4===0) for(let k=-3;k<=3;k++)shape(b,white,k,.016,0,.65,.02,1.5);
     return b;
@@ -113,10 +131,10 @@ export function course(root, gear) {
   });
   const sparks=Array.from({length:10},()=>shape(scene,gold,0,0,0,.12,.12,.12,ball));
   const gateColors=[0x12c6a6,0xf44365].map(color=>new T.MeshLambertMaterial({color}));
-  const banner=group(scene);
-  for(const s of [-1,1])shape(banner,navy,s*3.4,2.4,0,.15,4.8,.15);
-  for(let i=0;i<14;i++)for(let j=0;j<2;j++)
-    shape(banner,(i+j)%2?white:navy,i*.5-3.25,4.05+j*.5,0,.5,.5,.15);
+  const barriers=[hurdles,hurdles.clone(),hurdles.clone()];
+  scene.add(barriers[1],barriers[2]);
+  const orb=shape(scene,0xffefac,-13,12,-48,9,9,9,ball);
+  orb.material.emissive.setHex(0xffbe55);
   const gates=[-1,1].map(s=>{
     const g=group(scene,s*1.67);
     for(const x of [-1.57,1.57])shape(g,white,x,1.5,0,.11,3,.15);
@@ -126,12 +144,14 @@ export function course(root, gear) {
   });
   return {
     zone(i){
-      scene.background.setHex([0x99ddff,0x85e0de,0xffb589][i]);
-      scene.fog.color.setHex([0xa4e3ff,0xb1f4dd,0xffd2af][i]);
-      mats.get(0x46526f).color.setHex([0x46526f,0x487274,0xa84d51][i]);
-      sun.color.setHex([0xffe5bd,0xfffcde,0xffbf98][i]);
+      scene.background.setHex([0x99ddff,0x85e0de,0xb6b6ff,0xffb589][i]);
+      scene.fog.color.setHex([0xa4e3ff,0xb1f4dd,0xdcd9ff,0xffd2af][i]);
+      mats.get(0x46526f).color.setHex([0x46526f,0x487274,0x454365,0xa84d51][i]);
+      sun.color.setHex([0xffe5bd,0xfffcde,0xffdae8,0xffbf98][i]);
       batches.forEach(({parts,mesh})=>{
         parts.forEach(({m},j)=>{
+          const tag=m.parent.userData;
+          parts[j].hidden=(tag.school && i%2===1)||(tag.zone!=null && tag.zone!==i);
           const tree=[0x13895c,0x29ab65].includes(m.material.color.getHex());
           mesh.setColorAt(j,tree && i?new T.Color(i===1?0x42b259:0xec8340):m.material.color);
         });
@@ -141,6 +161,7 @@ export function course(root, gear) {
     draw(d,x,y,event,bonus,lane){
       for(const {mesh,parts} of batches){
         parts.forEach(({m,i},j)=>{
+          if(parts[j].hidden){matrix.makeScale(0,0,0);mesh.setMatrixAt(j,matrix);return;}
           matrix.copy(m.matrixWorld);
           matrix.elements[14]+= (d+i*8)%80-72;
           mesh.setMatrixAt(j,matrix);
@@ -163,10 +184,10 @@ export function course(root, gear) {
         arm.rotation.x=s*(y?.9:swing*.83);
         leg.rotation.x=s*(y?.68:gear[2]?.14:-swing*.78);
       });
-      banner.visible=d>1120;
-      banner.position.z=d-1200;
-      hurdles.visible=event.type==='jump';
-      hurdles.position.set(event.lane*2.2,0,d-event.at);
+      barriers.forEach((barrier,i)=>{
+        barrier.visible=event.type==='jump' && i<event.lanes.length;
+        if(barrier.visible)barrier.position.set(event.lanes[i]*2.2,0,d-event.at);
+      });
       coins.forEach((coin,i)=>{
         coin.visible=event.type==='coins' && i>=event.taken;
         coin.position.set(event.lane*2.2,.9,d-event.at-i*2);

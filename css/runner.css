@@ -43,3 +43,25 @@
 .run-log{list-style:none;padding:0}
 .run-log li{padding:12px 0;border-top:1px solid #8398ab55}
 @media(max-height:550px){.runner .prompt{top:5px;left:23%;width:54%;font-size:13px;padding:6px}.runner .prompt b{font-size:12px;padding:4px}.runner .hud{display:grid;gap:3px;width:20%;left:1%}.runner .hud b{font-size:10px;padding:5px}.runner .pad button{width:54px;height:54px;font-size:23px}}
+/* Campus Rush */
+.run-card{background:linear-gradient(118deg,#121535 12%,#363387 65%,#6355d7)}
+.run-card p{margin:0 0 6px;color:#c7ffa0}
+.runner article{background:linear-gradient(160deg,#212554,#11142e 70%);border:1px solid #a69aff50}
+.runner .rush-art{display:block;width:100%;border-radius:16px;margin-bottom:14px}
+.runner .exit{background:#101533e6;z-index:1}
+.runner h1{font-style:italic;letter-spacing:-1px;line-height:1.05;font-size:clamp(30px,5.4dvh,48px)}
+.runner .rush-score{font-size:13px;color:#ceffa2;margin:12px auto}
+.runner .launch,.runner .pad button:last-child,.run-card #runOpen{color:#161934;background:#bcfc74;box-shadow:0 4px 0 #6eba59;border:0}
+.runner .combo{position:absolute;top:70%;left:50%;transform:translateX(-50%);white-space:nowrap;border-radius:10px;color:#d4ffa9;background:#141738e6;padding:6px 10px;font-size:12px;pointer-events:none;font-variant-numeric:tabular-nums}
+.runner .route progress{accent-color:#bcfc74}
+.runner .pad button:last-child small{color:#161934}
+.runner .route small{background:#10142be0;padding:2px 9px;border-radius:5px;display:inline-block}
+.runner .hud b,.runner .hud button,.runner .pad button{background:#161934ed;border:1px solid #ffffff70}
+.runner .hud #stars{color:#ffe784}
+.runner .prompt{background:#171b42f5;border-radius:18px;box-shadow:0 6px 16px #10113426}
+.runner .prompt b{background:#393976}
+.runner .prompt b:active{background:#316566}
+.runner .pad button{box-shadow:0 4px 0 #10142b}
+.runner:has(article:only-child){background:radial-gradient(ellipse at top,#7662dc,#12142e 75%)}
+@media(max-height:730px){.runner .rush-art{height:68px;margin-bottom:7px}.runner article p{margin:8px 0;font-size:14px}.runner .stats>*{padding:7px 2px}}
+@media(max-height:520px){.runner .rush-art{display:none}.runner .combo{top:76%}}

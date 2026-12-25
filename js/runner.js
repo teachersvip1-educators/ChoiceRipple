@@ -56,13 +56,25 @@ window.CRRunner = (() => {
       const gear=data.gear||[];
       const next=prices.find(p=>p>total);
       root.innerHTML=`<article><button class="exit" aria-label="Close runner">×</button>
-        <b>Choice<span>Labs</span></b><h1>${result?(result.distance===1200?'Finish line!':result.record?'New best!':'Good practice.'):'School Run'}</h1>
-        <p>${result?.message || 'Run 1,200 m across campus. Jump hurdles and tap or steer toward the better choice.'}</p>
+        <svg class="rush-art" viewBox="0 0 400 112" aria-hidden="true">
+          <defs><linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#7068eb"/><stop offset="1" stop-color="#ffb78e"/></linearGradient></defs>
+          <path fill="url(#dawn)" d="M0 0H400V112H0Z"/>
+          <circle cx="204" cy="67" r="46" fill="#ffe599"/>
+          <path fill="#6456ac" d="M0 33L76 66 114 46 189 81 263 55 297 68 400 19V112H0Z"/>
+          <path fill="#29245b" d="M0 28H31V70H52V44H90V78H126V59H151V85H255V61H278V80H303V41H335V72H358V27H400V112H0Z"/>
+          <path fill="#161a40" d="M0 87L197 80 400 87V112H0Z"/>
+          <path fill="#636cca" d="M184 80H216L322 112H78Z"/>
+          <path stroke="#ffeb99" stroke-width="3" stroke-dasharray="6 4" d="M196 81L165 112M204 81L235 112"/>
+          <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
+        </svg>
+        <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>${result?(result.record?'New best!':'Good practice.'):'Campus Rush'}</h1>
+        <p>${result?.message || 'Run as far as you can. Jump hurdles and tap or steer toward the better choice.'}</p>
+        <div class="rush-score">${result?result.score.toLocaleString()+' points · '+result.correct+' in a row':'Every 3 better choices boosts your score multiplier'}</div>
         <div class="stats">${result?`<strong>${result.distance} m<small>Distance</small></strong><strong>★ ${result.reward}<small>Credits</small></strong><strong>${result.correct}<small>Better choices</small></strong>`:
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
         <p>${result?result.hops+(result.hops===1?' jump · ':' jumps · '):''}Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
         <button class="launch">${left?(result?'Play again':'Start run'):'Back to practice'}</button>
-        <p>${reason || 'Swipe or use the buttons or arrow keys.'}</p>
+        <p>${reason || 'Swipe, tap or use arrow keys. Best score · '+Number(data.high||0).toLocaleString()}</p>
         <small>★ ${total} Courage Credits · ${next?(next-total)+' to next unlock':'All unlocked'}</small>
         <progress value="${total}" max="${next||80}"></progress>
         <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${total<prices[i]?'disabled':''} aria-pressed="${!!gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${total<prices[i]?'★ '+prices[i]:gear[i]?'✓ On':'Equip'}</small></button>`).join('')}</div>
@@ -83,7 +95,7 @@ window.CRRunner = (() => {
         const r=read();
         if(!r.left)return menu();
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button aria-label="Pause">Ⅱ</button></div>
-          <div class="prompt"></div><div class="route"><small></small><progress max="1200" value="0"></progress></div><output class="flash"></output><div class="pad"><button aria-label="Left">‹</button><button aria-label="Right">›</button><button aria-label="Jump">↑<small>Jump</small></button></div>`;
+          <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output><div class="pad"><button aria-label="Left">‹</button><button aria-label="Right">›</button><button aria-label="Jump">↑<small>Jump</small></button></div>`;
         world=course(root,r.data.gear||[]);
         play(r);
       }catch(error){
@@ -96,8 +108,13 @@ window.CRRunner = (() => {
       write({day:r.day,used:r.used+1,count:(data.count||0)+1});
       const meters=root.querySelector('#meters'),stars=root.querySelector('#stars'),prompt=root.querySelector('.prompt');
       let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,step=0;
-      let index=Math.floor(Math.random()*pool.length);
-      const gates=[], seen={}, route=root.querySelector('.route'), flash=root.querySelector('.flash');
+      let deck=[],score=0;
+      root.oncancel=e=>{e.preventDefault();if(!paused)toggle();};
+      const combo=root.querySelector('.combo');
+      const districts=['Maple Street','Willow Park','School Square','Sunset Stadium'];
+      const multiplier=()=>Math.min(5,1+Math.floor(correct/3));
+      function award(n){score+=n*multiplier();}
+      const gates=new Set(), seen=Object.create(null), route=root.querySelector('.route'), flash=root.querySelector('.flash');
       let event,zone=-1,bonus=0,hops=0;
       function cheer(text){
         flash.textContent=text;
@@ -106,11 +123,17 @@ window.CRRunner = (() => {
       }
       function next(){
         const type=['coins','gate','coins','jump'][step++%4];
-        const s=pool[index%pool.length];
-        event={type,at:d+(type==='gate'?speed()*5:type==='coins'?16:speed()*2.6),
+        if(!deck.length)deck=pool.slice();
+        const s=deck[Math.floor(Math.random()*deck.length)];
+        event={type,at:d+(type==='gate'?speed()*5:type==='coins'?16:speed()*Math.max(1.55,2.6-d/1600)),
           lane:type==='jump'?lane:step===1?0:Math.floor(Math.random()*3)-1,taken:0,good:Math.random()<.5?0:1,s};
+        if(type==='jump'){
+          event.lanes=[lane];
+          if(d>450 && Math.random()<.65)event.lanes.push(lane===0?(Math.random()<.5?-1:1):0);
+          if(d>1100 && Math.random()<.35)event.lanes=[-1,0,1];
+        }
         if(type==='gate'){
-          index++;
+          deck.splice(deck.indexOf(s),1);
           const strong=s.choices.find(c=>c.kind==='strong'), risky=s.choices.find(c=>c.kind==='risky');
           const replay=seen[s.topic] && strong && risky;
           seen[s.topic]=!seen[s.topic];
@@ -123,9 +146,9 @@ window.CRRunner = (() => {
             el.textContent=(i?'':'← ')+event.labels[i]+(i?' →':'');
             el.onclick=()=>{if(!paused)lane=i?1:-1;};
           });
-        }else prompt.textContent=type==='jump'?'Jump or switch lanes':collected>=9?'Credit goal reached · Keep going!':'Collect stars · 3 stars earn 1 credit';
+        }else prompt.textContent=type==='jump'?(event.lanes.length===3?'Jump the full barrier!':'Jump or switch lanes'):collected>=9?'Credit goal reached · Keep going!':'Collect stars · 3 stars earn 1 credit';
       }
-      function speed(){return Math.min(19,9+d*.017);}
+      function speed(){return Math.min(23,9+d*.009);}
       function move(i){
         if(paused)return;
         if(i===2){if(!jump)jump=.86;}
@@ -164,17 +187,17 @@ window.CRRunner = (() => {
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown',key);
         document.removeEventListener('visibilitychange',hide);
-        root.onpointerdown=root.onpointerup=null;
+        root.oncancel=root.onpointerdown=root.onpointerup=null;
         world.dispose();stop=null;
       };
       function reward(){return Math.min(3,Math.floor(collected/3));}
       function finish(message,review){
         stop();
-        const distance=Math.min(1200,Math.floor(d));
-        const recent=[{at:new Date().toISOString(),distance,correct,hops,review,topics:[...new Set(gates)]},...(data.recent||[])].slice(0,5);
-        write({best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
+        const distance=Math.floor(d);
+        const recent=[{at:new Date().toISOString(),distance,correct,hops,review,topics:[...gates]},...(data.recent||[])].slice(0,5);
+        write({high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
           correct:(data.correct||0)+correct,review,recent});
-        menu({distance,correct,reward:reward(),message,hops,record:distance>(data.best||0)});
+        menu({score,distance,correct,reward:reward(),message,hops,record:distance>(data.best||0)});
       }
       function tick(now){
         frame=requestAnimationFrame(tick);
@@ -184,34 +207,39 @@ window.CRRunner = (() => {
         x+=(lane*2.2-x)*Math.min(1,dt*14);
         jump=Math.max(0,jump-dt);
         y=9*jump*(.86-jump);
-        if(d>=1200)return finish('You made it across campus. Which choice helped you most?');
+        if(event.type==='gate' && lane===0 && d>event.at-4){
+          d=event.at-4;
+          if(!event.waiting){event.waiting=true;cheer('Choose left or right');}
+        }
         const stage=Math.floor(d/400);
         if(stage!==zone){
           zone=stage;
-          world.zone(zone);
-          route.firstChild.textContent=['01   Maple Street','02   Campus Park','03   Sunset Track'][zone];
+          world.zone(stage%districts.length);
+          route.firstChild.textContent=districts[stage%districts.length]+'   /   Lap '+(1+Math.floor(stage/districts.length));
         }
-        route.lastChild.value=d;
+        route.lastChild.value=d%400;
         const delta=d-event.at;
         if(event.type==='coins'){
           while(event.taken<6 && delta>=2*event.taken){
-            if(Math.abs(x-event.lane*2.2)<1.05 && y<1.25){collected++;bonus=.36;if(collected%3===0 && collected<=9)cheer('+1 Courage Credit');}
+            if(Math.abs(x-event.lane*2.2)<1.05 && y<1.25){collected++;award(10);bonus=.36;if(collected%3===0 && collected<=9)cheer('+1 Courage Credit');}
             event.taken++;
           }
           if(event.taken===6)next();
         }else if(delta>=0){
           if(event.type==='jump'){
-            if(y>=.8){hops++;cheer('Nice hop!');}
-            if(Math.abs(x-event.lane*2.2)<1.1 && y<.8)return finish('Tripped on a hurdle? That happens. Take a breath and try again.');
+            if(y>=.8){hops++;award(25);cheer('Nice hop!');}
+            if(event.lanes.some(l=>Math.abs(x-l*2.2)<=1.1) && y<.8)return finish('Tripped on a hurdle? That happens. Take a breath and try again.');
           }else{
-            gates.push(event.s.id);
-            if(Math.abs(x)<.55)return finish('Pick a side next time. Left or right will take you through a gate.');
-            if((x>0?1:0)!==event.good)return finish('Let’s try that topic together. Your next practice is ready.',event.s.id);
-            correct++;cheer('✓ Better choice');
+            gates.add(event.s.id);
+            if(!lane){d=event.at-4;return;}
+            if((lane>0?1:0)!==event.good)return finish('Let’s try that topic together. Your next practice is ready.',event.s.id);
+            correct++;award(100);
+            cheer(correct%3===0?correct+' in a row · ×'+multiplier():'✓ Better choice');
           }
           next();
         }
-        meters.textContent=Math.floor(d)+' m';
+        meters.textContent=Math.floor(d).toLocaleString()+' m';
+        combo.textContent=score.toLocaleString()+' pts   /   ×'+multiplier()+'   /   '+correct+' in a row';
         stars.textContent='★ '+collected+' · '+reward()+'/3 credits';
         bonus=Math.max(0,bonus-dt);
         world.draw(d,x,y,event,bonus,lane);
