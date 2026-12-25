@@ -145,7 +145,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     r = await kid('PUT', '/api/state', { version: 2, doc, progress: {} });
     ok(r.status === 401, 'a student cannot save the adult workspace');
     const prog = { joke: { tries: [{ c: 'speak', at: new Date().toISOString(), note: 'I would speak up because it is kind and fair to everyone.' }], value: 'Courage' } };
-    r = await kid('PUT', '/api/me', { progress: prog, name: 'Kiddo', look: { skin: 'b', glasses: 1 } });
+    r = await kid('PUT', '/api/me', { progress: prog, name: 'Kiddo', look: { skin: 'b', glasses: 1, tc2: '#ffffff' } });
     ok(r.status === 200, 'the student saves progress and their character');
     r = await parent('GET', '/api/state');
     ok(r.json.progress.s1.joke.value === 'Courage' && r.json.doc.students[0].name === 'Kiddo' && r.json.version === 3, 'the parent sees the student’s progress and new name');

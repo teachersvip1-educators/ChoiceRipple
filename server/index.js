@@ -144,7 +144,7 @@ function addsAssignments(before, after) { const old = assignKeys(before); for (c
 function badProgress(p) { return !isObj(p) ? 'Progress is not in the right shape.' : bytes(p) > 400000 ? 'Too much progress for one student.' : null; }
 function badLook(l) {
   if (!isObj(l) || Object.keys(l).length > 20) return true;
-  return Object.keys(l).some(k => !/^[a-z]{1,12}$/i.test(k) || !((typeof l[k] === 'string' && l[k].length <= 40) || typeof l[k] === 'number'));
+  return Object.keys(l).some(k => !(k === 'tc2' || /^[a-z]{1,12}$/i.test(k)) || !((typeof l[k] === 'string' && l[k].length <= 40) || typeof l[k] === 'number'));
 }
 
 async function fullState(q, accountId) {
@@ -645,6 +645,7 @@ function compressed(dir) {
   };
 }
 app.use('/css', compressed('css'));
+app.use('/runner-lib', express.static(path.join(ROOT, 'node_modules/three/build'), { index: false }));
 app.use('/js', compressed('js'));
 app.use('/css', express.static(path.join(ROOT, 'css'), { index: false }));
 app.use('/js', express.static(path.join(ROOT, 'js'), { index: false }));

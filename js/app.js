@@ -415,6 +415,8 @@
   function isStarted(sid, scid) { var r = rec(sid, scid); return !!(r && r.open && r.tries && r.tries.length); }
   /* the practice this student has started and not finished, if there is one: it has to be finished before another opens */
   function openOne(sid) {
+    const review = prog(sid)._runner?.review;
+    if (review && D.scenario(review)) return review;
     var p = prog(sid);
     return Object.keys(p).filter(function (id) { return isStarted(sid, id) && D.scenario(id); })[0] || null;
   }
@@ -509,7 +511,7 @@
   /* decorative concentric rings: the ripple motif */
   /* Courage Credits: the same amount for every finished practice, whatever the choice was */
   var CREDIT = 20;
-  function credits(sid) { return doneList(sid).length * CREDIT; }
+  function credits(sid) { return doneList(sid).length * CREDIT + (prog(sid)._runner?.earned || 0); }
   /* milestones: credits add up to badges (3, 7, 12, 20, 30 and 48 finished practices) */
   var MILESTONES = [[60, 'Brave Starter'], [140, 'Steady Thinker'], [240, 'Kind Helper'], [400, 'Courage Builder'], [600, 'Wise Chooser'], [960, 'ChoiceLabs Champion']];
   var BADGE = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.500l2.900 6 6.600.9-4.800 4.600 1.200 6.500L12 17.400l-5.900 3.100 1.200-6.500L2.500 9.400l6.600-.9z" fill="currentColor"/></svg>';
@@ -1406,6 +1408,57 @@
       (locked ? '<span class="lockmsg">' + ICON.lock + ' Finish “' + esc(D.scenario(lock).title) + '” first</span>'
         : '<a class="btn small ' + (done ? 'ghost' : 'primary') + '" href="#/practice/' + s.id + '">' + (done ? 'Practice again' : started ? 'Keep going' : 'Start') + '</a>') + '</article>';
   }
+  function runnerState(st) {
+    const p = prog(st.id), data = p._runner || {};
+    const day = new Date().toDateString();
+    const pool = assignedTo(st.id).map(a => D.scenario(a.id)).filter(s =>
+      s && D.topic(s.topic).group === 'everyday' && isDone(st.id, s.id));
+    const today = pool.filter(s => {
+      const r = p[s.id];
+      return new Date(r.finishedAt || r.tries.at(-1).at).toDateString() === day && r.tries.at(-1).note;
+    });
+    const limit = st.runLimit ?? 3;
+    const used = day === data.day ? data.used : 0;
+    const reason = !limit ? 'Runner is turned off.' : data.review ? 'Finish your review reflection first.' :
+      waiting(st.id).length || openOne(st.id) ? 'Finish your assigned practice first.' :
+      !today.length ? 'Complete an assigned Everyday Life reflection today to unlock runs.' :
+      used >= limit ? 'All done for today. Practice again tomorrow.' : '';
+    return {day, data, used, pool: today, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
+  }
+  function runnerCard(st) {
+    const r = runnerState(st);
+    return '<section class="run-card"><div><small>REVIEW ACTIVITY</small><h2>ChoiceLabs Runner</h2>' +
+      (r.reason || plural(r.left, 'run') + ' left today · Best ' + (r.data.best || 0) + ' m') +
+      '</div><button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Open runner') + '</button></section>';
+  }
+  function runnerReport(st) {
+    const r = runnerState(st), d = r.data;
+    return fold('runner', 'Runner · review activity', plural(d.count || 0, 'run') + ' · ' + (d.earned || 0) +
+      ' credits · ' + plural(Number(d.correct) || 0, 'better choice') + (d.review ? ' · Review due: ' + esc(D.scenario(d.review)?.title || 'Practice') : ''),
+      '<label>Daily runs after assigned practice <select id="runLimit" data-sid="' + esc(st.id) + '">' +
+      [0,1,2,3,4,5].map(n => '<option value="' + n + '"' + (n === (st.runLimit ?? 3) ? ' selected' : '') + '>' + (n || 'Off') + '</option>').join('') +
+      '</select></label><p>Each run earns up to 3 credits. A new scenario earns 20. Changes save automatically.</p>' +
+      (Array.isArray(d.recent) && d.recent.length ? '<h3>Recent review runs</h3><ol class="run-log">' + d.recent.slice(0,5).filter(run => Array.isArray(run?.topics)).map(run => {
+        const topics = [...new Set(run.topics.map(id => D.scenario(id)).filter(Boolean).map(s => D.topic(s.topic).name))];
+        return '<li><strong>' + esc(new Date(run.at).toLocaleDateString()) + ' · ' + Number(run.distance) + ' m</strong> · ' +
+          plural(Number(run.correct), 'better choice') + '<br>' + esc(topics.join(', ') || 'No gates reached') +
+          (run.review ? '<br>Reflection requested · ' + esc(D.scenario(run.review)?.title || 'Practice') : '') + '</li>';
+      }).join('') + '</ol>' : ''));
+  }
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'runLimit' || MODE === 'student') return;
+    student(e.target.dataset.sid).runLimit = Number(e.target.value);
+    save();
+  });
+  document.addEventListener('click', e => {
+    if (e.target.id !== 'runOpen') return;
+    const st = activeStudent();
+    CRRunner.open(() => runnerState(student(st.id)), patch => {
+      const p = prog(st.id);
+      p._runner = Object.assign({}, p._runner, patch);
+      save();
+    }, () => render(true));
+  });
   function viewStudent() {
     var st = activeStudent();
     if (!st) return MODE === 'guest' || (ACCESS && !live()) ? viewStudentSignIn() : viewStudentPicker();
@@ -1424,7 +1477,7 @@
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>'
           : MODE === 'adult' && !PEEK ? '<button type="button" class="btn small quiet" data-act="switch-student">Back to the ' + (WHO.role === 'teacher' ? 'teacher' : 'parent') + ' view</button>' : '') + '</div>' +
-      '</section>' + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up +
+      '</section>' + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up + runnerCard(st) +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
@@ -1787,6 +1840,9 @@
       play.ms = 0; delete r.t;
       if (secs > 0) { r.tries[r.tries.length - 1].secs = secs; if (r.took == null) r.took = secs; }
       delete r.open;
+      r.finishedAt = new Date().toISOString();
+      const runner = prog(st.id)._runner;
+      if (runner?.review === play.id) delete runner.review;
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
       save();
     }
@@ -1944,6 +2000,7 @@
         done.length ? 'First picks: <strong>' + counts.strong + '</strong> “' + D.kind.strong.tag + '” · <strong>' + counts.mixed + '</strong> “' + D.kind.mixed.tag + '” · <strong>' + counts.risky + '</strong> “' + D.kind.risky.tag + '.” Open for what’s worth talking about.' : 'Shows up after ' + fn + ' finishes a practice.',
         snap) +
       fold('topics', 'Progress by topic', '<strong>' + topicsTouched + ' of ' + D.topics.length + '</strong> topics practiced so far.', '<ul class="tlist">' + byTopic + '</ul>') +
+      runnerReport(st) +
       fold('assign', 'Assign practice to ' + fn, '<strong>Assign</strong> puts a practice in ' + fn + '’s “Up next.” <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, done.length + queued.length === 0)) +
       fold('settings', 'Grade level and voice', '<strong>' + gradeText(st) + '</strong> · Read-aloud voice: ' + esc(Voice.label(st.voice)) + '.',
         '<div class="set-grid"><label class="field"><span>Grade level</span><select id="setLevel" data-sid="' + sid + '">' + levelOptions(levelOf(st)) + '</select></label></div>' +
