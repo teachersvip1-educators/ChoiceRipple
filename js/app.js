@@ -274,7 +274,7 @@
     if (live()) flush(true);
     api('POST', '/api/logout', {}).then(function () { leave('#/'); }, function () { leave('#/'); });
   }
-  function enterDemo() { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ } demoTouch(); leave('#/'); }
+  function enterDemo(destination) { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { go('#/student'); return; } demoTouch(); leave(destination || '#/'); }
   function exitDemo() { try { if (joinedDemo()) localStorage.removeItem(KEY); localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
   function formBusy(f, on, msgId, msg) {
     var b = f.querySelector('button[type=submit]'); if (b) b.disabled = on;
@@ -1014,6 +1014,27 @@
     clockAdd();
     if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
+    if (r.name === 'runner') {
+      if (MODE === 'guest') { enterDemo('#/runner'); return; }
+      if (MODE === 'demo' && !joinedDemo() && !PEEK) {
+        // Keep the standalone example separate from existing demo students and real accounts.
+        let sample = state.students.find(s => s.runnerSample);
+        if (!sample) {
+          sample = student(newStudent('Alex (runner demo)', 'middle'));
+          sample.runnerSample = true;
+          state.family.push(sample.id);
+          state.assigned[sample.id] = [{id:'heated', by:'parent'}];
+          const at = new Date().toISOString();
+          prog(sample.id).heated = {finishedAt:at, value:'Staying calm', tries:[{c:'walk', at,
+            note:'I can take a breath and walk away before I say something hurtful.'}]};
+        }
+        state.active = sample.id;
+        sessionDone = [];
+        save();
+      }
+      location.replace('#/student/runner');
+      return;
+    }
     if (r.name === 'demo') { if (HAS_DB && !live()) enterDemo(); else location.replace('#/'); return; }
     if ((r.name === 'login' || r.name === 'signup' || r.name === 'forgot' || r.name === 'reset') && !HAS_DB) { location.replace('#/'); return; }
     if (r.name === 'reset' && r.a) {
@@ -1086,6 +1107,10 @@
     if (play && play.mode === 'practice' && !play.at) play.at = Date.now();
     app.classList.toggle('no-anim', !!keepScroll);
     app.innerHTML = html;
+    if (r.name === 'student' && r.a === 'runner') {
+      const card = app.querySelector('.run-card');
+      if (card) requestAnimationFrame(() => card.scrollIntoView({block:'center'}));
+    }
     mountGame();
     var onBoard = r.name === 'teacher' && r.a === 'board';
     document.body.classList.toggle('on-board', onBoard);
@@ -1145,6 +1170,7 @@
           (MODE === 'guest' ? '<p class="who3-login">Already have an account? <a href="#/login">Log in</a></p>' : '') + '</div>' +
       '</section>' +
 
+      runnerEntry() +
       '<section class="block"><div class="block-head"><h2>Preview a practice</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
         '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>' +
 
@@ -1408,6 +1434,12 @@
       (locked ? '<span class="lockmsg">' + ICON.lock + ' Finish “' + esc(D.scenario(lock).title) + '” first</span>'
         : '<a class="btn small ' + (done ? 'ghost' : 'primary') + '" href="#/practice/' + s.id + '">' + (done ? 'Practice again' : started ? 'Keep going' : 'Start') + '</a>') + '</article>';
   }
+  function runnerEntry() {
+    const demo = (MODE === 'guest' || MODE === 'demo') && !joinedDemo() && !PEEK;
+    return '<section class="run-card"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
+      (demo ? 'Try the endless runner with a sample student who has finished practice.' : 'Finish your assigned practice to earn runs.') +
+      '</p></div><a class="btn sun" href="#/runner">' + (demo ? 'Try runner demo' : 'Go to runner') + '</a></section>';
+  }
   function runnerState(st) {
     const p = prog(st.id), data = p._runner || {};
     const day = new Date().toDateString();
@@ -1419,17 +1451,23 @@
     });
     const limit = st.runLimit ?? 3;
     const used = day === data.day ? data.used : 0;
+    const pending = waiting(st.id), current = openOne(st.id);
+    const remaining = pending.length + (current && !pending.includes(current) ? 1 : 0);
     const reason = !limit ? 'Runner is turned off.' : data.review ? 'Finish your review reflection first.' :
-      waiting(st.id).length || openOne(st.id) ? 'Finish your assigned practice first.' :
-      !today.length ? 'Complete an assigned Everyday Life reflection today to unlock runs.' :
+      remaining ? plural(remaining, 'required practice') + ' left. Finish each reflection to unlock.' :
+      !today.length ? 'Finish or repeat an assigned Everyday Life practice with a reflection today.' :
       used >= limit ? 'All done for today. Practice again tomorrow.' : '';
-    return {day, data, used, pool: today, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
+    const target = limit && (current || pending[0] || (used < limit && !today.length && pool[0]?.id));
+    return {day, data, used, target, pool: today, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
   }
   function runnerCard(st) {
     const r = runnerState(st);
-    return '<section class="run-card"><div><small>REVIEW ACTIVITY</small><h2>ChoiceLabs Runner</h2><p>Campus Rush · Endless course</p>' +
+    return '<section class="run-card"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
+      '</small><h2>Campus Rush' + (r.left ? ' unlocked!' : '') + '</h2>' +
       (r.reason || plural(r.left, 'run') + ' left today · Best ' + (r.data.best || 0) + ' m') +
-      '</div><button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Open runner') + '</button></section>';
+      '</div>' + (r.target ? '<a class="btn sun" href="#/practice/' + esc(r.target) + '">' +
+        (r.data.review ? 'Start review' : 'Continue practice') + '</a>' :
+        '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Play Campus Rush') + '</button>') + '</section>';
   }
   function runnerReport(st) {
     const r = runnerState(st), d = r.data;
@@ -1457,7 +1495,7 @@
       const p = prog(st.id);
       p._runner = Object.assign({}, p._runner, patch);
       save();
-    }, () => render(true));
+    }, () => { if (prog(st.id)._runner?.review) go('#/student'); else render(true); });
   });
   function viewStudent() {
     var st = activeStudent();
@@ -1477,7 +1515,7 @@
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>'
           : MODE === 'adult' && !PEEK ? '<button type="button" class="btn small quiet" data-act="switch-student">Back to the ' + (WHO.role === 'teacher' ? 'teacher' : 'parent') + ' view</button>' : '') + '</div>' +
-      '</section>' + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') + up + runnerCard(st) +
+      '</section>' + runnerCard(st) + up + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
@@ -1795,6 +1833,7 @@
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
     return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
       '<header class="cmp-head"><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
+      (mode === 'practice' ? runnerCard(activeStudent()) : '<p class="hint">Previews don’t unlock runs. <a href="#/student">Go to student practice</a></p>') +
       '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span>' +
         (c.kind === 'strong' ? '<span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span>'
           : '<span' + rd('complete') + '>' + w.sum + '</span><span class="cmp-better"><b' + rd('complete') + '>' + D.kind[c.kind].nextLabel + '</b><span' + rd('complete') + '>' + said(c.next) + '</span></span><span class="cmp-close"' + rd('complete') + '>' + said(c.close) + '</span>') +
@@ -1859,6 +1898,7 @@
       '<span class="done-mark">' + ICON.ripple + '</span>' +
       '<p class="eyebrow">Practice complete</p><h1>Nice work, ' + esc(first(st.name)) + '.</h1>' +
       '<p class="lede">' + (left.length ? 'You’ve finished <strong>' + plural(done, 'practice') + '</strong>, with ' + left.length + ' more waiting.' : 'You’ve finished everything picked for you: <strong>' + plural(done, 'practice') + '</strong>. That’s a lot of real moments thought through.') + ' You have <strong>' + credits(st.id) + '</strong> Courage Credits.</p>' +
+      runnerCard(st) +
       (today.length ? '<ul class="done-list">' + today.map(function (s) {
         var r = rec(st.id, s.id), c = r && choiceOf(s, r.tries[r.tries.length - 1].c);
         return '<li>' + art(s.id, 'art-mini') + '<div><strong>' + esc(s.title) + '</strong><span>' + (c ? esc(c.close) : '') + '</span></div></li>';
