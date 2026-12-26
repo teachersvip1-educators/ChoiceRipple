@@ -36,6 +36,77 @@
   }
   const items=['Nova runner','Sunset outfit','Glide board'];
   const prices=[20,45,80];
+  // Keep the same movement, collision, scoring and review logic without WebGL.
+  function canvasCourse(root,gear){
+    const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+    root.prepend(canvas);
+    let w,h,zone=0,coins;
+    function resize(){
+      w=root.clientWidth;h=root.clientHeight;
+      const scale=Math.min(devicePixelRatio,2);
+      canvas.width=w*scale;canvas.height=h*scale;
+      canvas.style.width=w+'px';canvas.style.height=h+'px';ctx.scale(scale,scale);
+    }
+    resize();window.addEventListener('resize',resize);
+    function rect(x,y,a,b,color){ctx.fillStyle=color;ctx.fillRect(x,y,a,b);}
+    function dot(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+    return {
+      zone(i){zone=i;},
+      dispose(){window.removeEventListener('resize',resize);},
+      draw(d,x,y,event){
+        const horizon=.31*h,unit=Math.min(w/7.4,h/9);
+        function project(lane,z){
+          const k=7/(7+z);
+          return [w/2+lane*k*unit,horizon+h*.38*k,k*unit];
+        }
+        rect(0,0,w,h,['#8fdcff','#94e0e0','#c9caff','#ffbaa3'][zone]);
+        dot(w*.72,h*.24,unit*.84,'#fff0aa');
+        rect(0,horizon,w,h,'#78c879');
+        ctx.fillStyle=zone===3?'#9d535a':'#43506c';
+        ctx.beginPath();ctx.moveTo(w/2,horizon);ctx.lineTo(w/2+unit*6.5,h);ctx.lineTo(w/2-unit*6.5,h);ctx.fill();
+        for(let i=17;i>=0;i--){
+          const z=i*4-d%4;
+          for(const side of [-1,1]){
+            const [a,b,k]=project(side*1.1,z);
+            rect(a,b,.08*k,.55*k,'#fff');
+            const [u,v]=project(side*4.6,z);
+            rect(u,v-k*2,k*.2,k*2,'#794938');
+            dot(u,v-k*2,k,zone===1?'#f59bc1':'#248057');
+          }
+        }
+        if(event.type==='coins')coins=event;
+        if(coins)for(let i=5;i>=0;i--){
+          const z=coins.at+i*2-d;
+          if(z< -3 || coins.picked&(1<<i))continue;
+          const [a,b,k]=project(coins.lane*2.2,z);
+          dot(a,b-.9*k,.35*k,'#ed9b18');dot(a,b-.94*k,.27*k,'#ffde4f');
+        }
+        if(event.type==='jump')for(const lane of event.lanes){
+          const [a,b,k]=project(lane*2.2,event.at-d);
+          rect(a-k,b-k,k*2,k,'#e0573a');
+          for(let i=-2;i<3;i++)rect(a+i*.4*k,b-k,.19*k,.45*k,'white');
+        }
+        if(event.type==='gate')for(let i=0;i<2;i++){
+          const [a,b,k]=project(i?1.65:-1.65,Math.min(38,event.at-d));
+          const color=i===event.good?'#00896e':'#cc3048';
+          for(const side of [-1,1])rect(a+side*k*1.5,b-k*3,k*.13,k*3,color);
+          rect(a-1.5*k,b-3*k,k*3,.6*k,color);
+        }
+        const [a,b,k]=project(x,0),feet=b-y*k;
+        if(gear[2])rect(a-.65*k,feet,1.3*k,.12*k,'#35f4cb');
+        for(const side of [-1,1]){
+          const stride=Math.sin(d*1.4)*side*.14*k;
+          rect(a+side*.17*k-.1*k,feet-.7*k,.2*k,.6*k+stride,'#18264c');
+          rect(a+side*.17*k-.12*k,feet-.15*k+stride,.25*k,.15*k,'white');
+        }
+        rect(a-.41*k,feet-1.4*k,.82*k,.8*k,gear[1]?'#ffbb38':'#18c6ba');
+        rect(a-.3*k,feet-1.27*k,.6*k,.61*k,'#673ce7');
+        dot(a,feet-k,.13*k,'#ffda4d');
+        dot(a,feet-1.65*k,.44*k,'#292444');
+        dot(a,feet-1.85*k,.42*k,gear[0]?'#9158eb':'#ff5468');
+      }
+    };
+  }
   function open(read,write,refresh){
     if(document.querySelector('.runner')) return;
     const root=document.createElement('dialog');
@@ -109,17 +180,27 @@
       if(starting)return;
       starting=true;cue(270,720,.25);
       try{
-        const {course}=await import('./course.mjs?v=coin-pass');
+        const startButton=root.querySelector('.launch');
+        startButton.disabled=true;
+        startButton.textContent='Loading course…';
+        const course=await Promise.race([
+          import('./course.mjs?v=coin-pass').then(m=>m.course).catch(()=>canvasCourse),
+          new Promise(resolve=>setTimeout(()=>resolve(canvasCourse),4500))
+        ]);
         if(!root.open)return;
         const r=read();
         if(!r.left)return menu();
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
           <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
-        world=course(root,r.data.gear||[]);
+        try{world=course(root,r.data.gear||[]);}
+        catch{
+          root.querySelector('canvas')?.remove();
+          world=canvasCourse(root,r.data.gear||[]);
+        }
         play(r);
       }catch(error){
         console.error(error);world?.dispose();menu();
-        root.querySelector('p').textContent='Could not start 3D. Check WebGL and reload the app.';
+        root.querySelector('p').textContent='Could not start the course. Tap Start run to retry.';
       }finally{starting=false;}
     }
     function play(r){

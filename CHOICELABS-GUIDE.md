@@ -99,8 +99,7 @@ A student reaches their own page (`#/student`) in one of these ways:
 | **Demo child code** | 5-character code + first name | In the demo, a parent's "*name*'s own code" lets a child practice on their own device, and it shows up on the parent's device. |
 
 On their page a student sees **Up next** (assigned practices, each showing who assigned it and whether it is
-Not started, Started or Done), optional practices, their credits, badge progress, a trophy case from the
-step 3 game, and **Edit my character**. Students cannot switch to another student, change their grade
+Not started, Started or Done), optional practices, their credits, badge progress, Campus Rush, and **Edit my character**. Students cannot switch to another student, change their grade
 level or change the voice. While a practice is open, the Student, Parent and Teacher tabs are hidden.
 
 **One practice at a time:** once a student makes a choice, that practice shows "Started" and the others
@@ -157,7 +156,7 @@ Each step must be finished before the next opens. The part to read sits inside a
 |---|---|---|
 | 1 Situation | "READ THE SCENARIO", the scene picture, the text, the place, and a scripture link for faith scenarios | `playSituation` |
 | 2 Your choice | "CHOOSE BELOW" and three options, each with a picture of what it looks like | `playChoose` |
-| 3 What could happen | First the **sports game** (one shot, kick or throw), then two labelled cards, YOUR CHOICE → WHAT COULD HAPPEN ("You helped", "You partly helped" or "You made it harder"), and "Why that could happen" | `playShot`, `playOutcome` |
+| 3 What could happen | Two labelled cards, YOUR CHOICE → WHAT COULD HAPPEN ("You helped", "You partly helped" or "You made it harder"), and "Why that could happen" | `playOutcome` |
 | 4 Reflect | (1) one word for what mattered most (`D.values`: Staying safe, Being fair, Kindness, Courage, Honesty, Staying calm, Fitting in). (2) "Finish the thought" in at least **10 words** (`MIN_WORDS`). The counter stays red until 10. Then the next step they could try. Optional **Talk instead of typing**. | `playReflect` |
 | 5 Complete | "Scenario complete (5/5)", the closing message for that choice, a picture of a helpful outcome with the student in it, +20 Courage Credits, their own reflection, a badge if one was earned, and "Continue to next scenario" or "Return to assignments" | `playComplete` |
 
@@ -173,15 +172,15 @@ Every scenario has exactly three choices: one `strong`, one `mixed` and one `ris
 
 The order of the three choices on screen is set per scenario, so the strong one is not always first.
 
-### The step 3 game (`js/game.js`)
+### Campus Rush
 
-A first-person sports moment (basketball, soccer or football) played **once per practice** before the outcome:
-- **Controls:** swipe from the ball toward the target on touch, drag with a mouse, or two-finger swipe on a trackpad. Tap, click, Enter or Space starts a sliding aim mark, and a second press shoots. Arrow keys move the aim mark.
-- **Results:** Perfect (the gold target), Made, or Missed. **A miss costs nothing**, and the outcome of the choice never depends on the shot.
-- **Rewards:** a hot streak (a fiery ball), a trophy every 5 makes, unlockable balls (Ice 1, Flame 2, Gold 3, Galaxy 5, Rainbow 8), and a trophy case on the student page.
-- **Sound** is made in the browser, and the mute button is remembered.
-- **Motion:** respects `prefers-reduced-motion`. Students can skip the game or change the sport.
-- **Turn off:** `sportsGame: false` in `js/config.js`. Difficulty is set by the numbers at the top of `plan()` in `game.js`.
+The student dashboard and completion screen show a game preview and the number of runs left. A new assignment or a completed reflection unlocks the daily allowance, even with other assignments waiting. Parents and teachers can turn runs off or set a daily limit of one to five. Extra completions and assignments do not reset that limit.
+
+- Swipe sideways to switch lanes and up to jump. Arrow keys work on desktop.
+- The game uses recent Everyday Life choices, with assigned Everyday Life scenarios as a fallback. A rough choice ends the run and queues a reflection. A run earns up to three Courage Credits.
+- The runner uses a 2D course if 3D is unavailable. Step 3 shows the outcome immediately.
+- Parents can remove their own pending practices from the child's profile without deleting reflection history.
+- Refreshing a practice restores the step and draft in the same tab. Use `#/runner` to try the runner with sample progress.
 
 ### Credits and badges
 
@@ -327,7 +326,7 @@ cache resets when content is added.
                        │ index.html                                                          │
                        │  config.js → art.js → data.js → topics-more.js → (content.js from   │
                        │  the DB, or data-faith/levels/packs from files) → audio/voices.js → │
-                       │  game.js → qr.js → app.js                                           │
+                       │  runner.js → qr.js → app.js                                           │
                        │                                                                     │
                        │  app.js: hash router, views as HTML strings, one state object,      │
                        │  read-aloud, talk-to-answer, sync to server (or localStorage)       │
@@ -359,7 +358,7 @@ cache resets when content is added.
 | MODE | When | Where data is saved |
 |---|---|---|
 | `static` | Opened from `file://`, or a server without a database, or `/api/me` failed | localStorage (`choiceRipple.v1`), with sample data (the Okafor family and Ms. Rivera's class) |
-| `demo` | On the real server after "Try the demo" (`#/demo`) | localStorage, with sample data. Demo classes and child codes get real codes from the server. The demo ends by itself after **3 hours without use**. |
+| `demo` | On the real server after "Try the demo" (`#/demo`) | Sample data resets on a new demo visit. A same-tab refresh can resume practice. Students connected by a demo code keep their link until they disconnect. |
 | `guest` | On the real server, signed out | Nothing (an empty state) |
 | `adult` | Parent or teacher logged in | The server (`PUT /api/state`) |
 | `student` | Student signed in (code + PIN, or class code) | The server (`PUT /api/me`): only their own progress, name and character |
@@ -385,7 +384,7 @@ signed-in user leads to `GET /api/state`, then `adult` or `student`.
 | `js/topics-more.js` | 57 | The 51 later topics |
 | `js/packs/*.js` | 56 files, 4.2 MB | One topic per file (51 later topics + 5 extensions of the first topics) |
 | `js/art.js` | 943 | SVG characters, scenes, choice and outcome pictures, presets, the character maker |
-| `js/game.js` | 817 | The step 3 sports game (`CRGame`) |
+| `js/runner.js`, `js/course.mjs` | — | Campus Rush gameplay and course rendering |
 | `js/qr.js` | 175 | QR code generator (ISO 18004, byte mode, level M, versions 1–10), no dependencies |
 | `audio/voices.js` | 9 | `CRAudio`: recorded voices list (empty until one is recorded) |
 | `audio/lines.json` | ~60k | Every sentence read aloud, `[key, text]` pairs, for the recorder |
@@ -417,7 +416,7 @@ Sibling folders outside the repo: `ChoiceLab_Prototype_Download` (the first prot
 ### Script order matters
 
 `config.js` → `art.js` → `data.js` → `topics-more.js` → `data-faith.js` → `levels-1..6.js` → packs →
-`audio/voices.js` → `game.js` → `qr.js` → `app.js`.
+`audio/voices.js` → `runner.js` → `qr.js` → `app.js`.
 
 **When the server has a database**, `indexHtml()` rewrites the page before sending it. It removes
 `data-faith.js`, the `levels-*.js` files and every pack tag, and inserts `<script src="content.js">`

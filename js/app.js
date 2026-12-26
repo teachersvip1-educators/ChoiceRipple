@@ -46,6 +46,7 @@
     var list = s.assigned[sid] || (s.assigned[sid] = []);
     if (list.some(function (a) { return a.id === id; })) return;
     var e = { id: id, by: by };
+    if (s===state || sid==='me') e.assignedAt=new Date().toISOString();
     if (g) e.g = g;
     if (opt) e.opt = true;
     list.push(e);
@@ -140,6 +141,10 @@
     if (PEEK) return;
     if (live()) { queueSync(); return; }
     if (MODE === 'guest') return;
+    if (MODE === 'demo' && !joinedDemo()) {
+      try { sessionStorage.setItem(DEMO_TAB,JSON.stringify(state)); } catch {}
+      return;
+    }
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep running in memory */ }
     if (joinedDemo()) demoPush();
   }
@@ -149,9 +154,21 @@
 
   /* ───────── accounts: talking to the ChoiceLabs server ───────── */
   var DEMO_KEY = 'choiceLab.demo';
-  /* the demo ends by itself after 3 hours without use, so a phone isn't left in it; what was added in it is kept */
-  var DEMO_SEEN = 'choiceLab.demoSeen', DEMO_IDLE = 3 * 3600000;
-  function demoTouch() { try { localStorage.setItem(DEMO_SEEN, String(Date.now())); } catch (e) { /* no storage */ } }
+  const DEMO_TAB = 'choiceLab.sampleTab', DRAFT = 'choiceLab.practiceStep';
+  const reloading = performance.getEntriesByType?.('navigation')[0]?.type === 'reload';
+  function rememberPractice() {
+    try {
+      if (!play || !state) return;
+      const st=activeStudent();
+      const {id,mode,step,sel,note,value,first}=play;
+      sessionStorage.setItem(DRAFT, JSON.stringify({id,mode,step,sel,note,value,first,
+        owner:[MODE, WHO?.email, st?.code, st?.joined, st?.id].join('|')}));
+    } catch {}
+  }
+  window.addEventListener('pagehide',rememberPractice);
+  window.addEventListener('pageshow',event=>{
+    if (event.persisted && MODE==='demo' && !joinedDemo() && !play) leave('#/');
+  });
   var sync = { version: 0, doc: '', prog: {}, me: '', busy: false, again: false, timer: 0, tries: 0, noteTimer: 0 };
   var freshPins = {};        // PINs the server just made, shown to the adult until they close ChoiceLabs
   function api(method, url, body, keep) {
@@ -274,7 +291,12 @@
     if (live()) flush(true);
     api('POST', '/api/logout', {}).then(function () { leave('#/'); }, function () { leave('#/'); });
   }
-  function enterDemo(destination) { try { localStorage.setItem(DEMO_KEY, '1'); } catch (e) { go('#/student'); return; } demoTouch(); leave(destination || '#/'); }
+  function enterDemo(destination) {
+    MODE='demo'; state=migrate(seed()); state.active=null;
+    sessionDone=[]; play=null;
+    save(); paintAccount(); paintTheme();
+    location.replace(destination || '#/');
+  }
   function exitDemo() { try { if (joinedDemo()) localStorage.removeItem(KEY); localStorage.removeItem(DEMO_KEY); } catch (e) { /* no storage */ } leave('#/'); }
   function formBusy(f, on, msgId, msg) {
     var b = f.querySelector('button[type=submit]'); if (b) b.disabled = on;
@@ -322,7 +344,7 @@
     }
     if (foot) foot.innerHTML = live() ? 'Your work is saved to your ChoiceLabs account.'
       : MODE === 'guest' ? 'Parents and teachers: <a href="#/login">log in</a>, <a href="#/signup">create an account</a>, or <a href="#/demo">try the demo</a>.'
-      : (MODE === 'demo' ? '' : 'ChoiceLabs prototype. ') + 'Profiles and progress are saved only in this browser. <button type="button" class="linklike" data-act="reset">Reset sample data</button>' +
+      : (MODE === 'demo' && !joinedDemo() ? 'A new demo visit starts with fresh sample data. ' : 'Profiles and progress are saved only in this browser. ') + '<button type="button" class="linklike" data-act="reset">Reset sample data</button>' +
         (MODE === 'demo' && !joinedDemo() ? ' · <button type="button" class="linklike" data-act="demo-exit">Leave the demo</button>' : '');
   }
 
@@ -416,9 +438,9 @@
   /* the practice this student has started and not finished, if there is one: it has to be finished before another opens */
   function openOne(sid) {
     const review = prog(sid)._runner?.review;
-    if (review && D.scenario(review)) return review;
+    if (review && (assignEntry(sid,review) || review===runnerReviewId(sid)) && D.scenario(review)) return review;
     var p = prog(sid);
-    return Object.keys(p).filter(function (id) { return isStarted(sid, id) && D.scenario(id); })[0] || null;
+    return Object.keys(p).filter(function (id) { return assignEntry(sid,id) && isStarted(sid, id) && D.scenario(id); })[0] || null;
   }
   function progressChip(sid, scid) {
     return isDone(sid, scid) ? '<span class="status done">' + ICON.check + ' Completed</span>'
@@ -431,7 +453,8 @@
   function assignEntry(sid, id) { return assignedTo(sid).filter(function (a) { return a.id === id; })[0]; }
   function fromLabel(sid, id) { var a = assignEntry(sid, id); return a && a.by === 'teacher' ? 'From ' + state.teacher.name : 'From your parent'; }
   /* students only see what was assigned or offered to them, plus anything they already practiced */
-  function canSee(sid, id) { return !!(assignEntry(sid, id) || rec(sid, id)); }
+  function runnerReviewId(sid) { return prog(sid)._runner?.extraReview === 'heated' ? 'heated' : null; }
+  function canSee(sid, id) { return !!(runnerReviewId(sid)===id || assignEntry(sid, id) || rec(sid, id)); }
   function scopeCount(sid) { return doneList(sid).length + waiting(sid).length + optional(sid).length; }
   function lookOf(st) { return st ? st.look : null; }
   var MIN_WORDS = 10;
@@ -1010,12 +1033,12 @@
     Voice.stop();
     Talk.halt();
     if (!state) return; /* still starting */
-    if (MODE === 'demo') demoTouch();
+
     clockAdd();
     if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
     if (r.name === 'runner') {
-      if (MODE === 'guest') { enterDemo('#/runner'); return; }
+      if (MODE === 'guest') enterDemo('#/runner');
       if (MODE === 'demo' && !joinedDemo() && !PEEK) {
         // Keep the standalone example separate from existing demo students and real accounts.
         let sample = state.students.find(s => s.runnerSample);
@@ -1035,7 +1058,7 @@
       location.replace('#/student/runner');
       return;
     }
-    if (r.name === 'demo') { if (HAS_DB && !live()) enterDemo(); else location.replace('#/'); return; }
+    if (r.name === 'demo') { if (HAS_DB && !live() && !joinedDemo()) enterDemo(); else location.replace('#/'); return; }
     if ((r.name === 'login' || r.name === 'signup' || r.name === 'forgot' || r.name === 'reset') && !HAS_DB) { location.replace('#/'); return; }
     if (r.name === 'reset' && r.a) {
       /* the link from the email: keep the token out of the address bar and the history */
@@ -1107,6 +1130,8 @@
     if (play && play.mode === 'practice' && !play.at) play.at = Date.now();
     app.classList.toggle('no-anim', !!keepScroll);
     app.innerHTML = html;
+    if (!play) { try { sessionStorage.removeItem(DRAFT); } catch {} }
+    rememberPractice();
     if (r.name === 'student' && r.a === 'runner') {
       const card = app.querySelector('.run-card');
       if (card) requestAnimationFrame(() => card.scrollIntoView({block:'center'}));
@@ -1368,7 +1393,7 @@
     (c.optional || []).forEach(function (id) { addAssign(s, 'me', id, by, 'g1', true); });
     s.demoJoin = { code: j.code, sid: j.sid, key: j.key, name: j.name };
     try { localStorage.setItem(KEY, JSON.stringify(s)); localStorage.setItem(DEMO_KEY, '1'); } catch (e) { /* no storage */ }
-    demoTouch();
+
     leave('#/student');
   }
   function demoPush(now) {
@@ -1436,38 +1461,33 @@
   }
   function runnerEntry() {
     const demo = (MODE === 'guest' || MODE === 'demo') && !joinedDemo() && !PEEK;
-    return '<section class="run-card"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
+    return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
       (demo ? 'Try the endless runner with a sample student who has finished practice.' : 'Finish your assigned practice to earn runs.') +
       '</p></div><a class="btn sun" href="#/runner">' + (demo ? 'Try runner demo' : 'Go to runner') + '</a></section>';
   }
   function runnerState(st) {
     const p = prog(st.id), data = p._runner || {};
     const day = new Date().toDateString();
-    const pool = assignedTo(st.id).map(a => D.scenario(a.id)).filter(s =>
-      s && D.topic(s.topic).group === 'everyday' && isDone(st.id, s.id));
-    const recent = pool.filter(s => {
-      const r = p[s.id], last = r.tries.at(-1);
-      return last.note && Date.now() - Date.parse(r.finishedAt || last.at) < 7 * DAY &&
-        s.choices.some(c => c.kind === 'strong') && s.choices.some(c => c.kind === 'risky' || c.kind === 'mixed');
-    });
-    const today = recent.filter(s => {
-      const r = p[s.id];
-      return new Date(r.finishedAt || r.tries.at(-1).at).toDateString() === day && r.tries.at(-1).note;
-    });
-    const limit = st.runLimit ?? 3;
-    const used = day === data.day ? data.used : 0;
-    const pending = waiting(st.id), current = openOne(st.id);
-    const remaining = pending.length + (current && !pending.includes(current) ? 1 : 0);
-    const reason = !limit ? 'Runner is turned off.' : data.review ? 'Finish your review reflection first.' :
-      remaining ? plural(remaining, 'required practice') + ' left. Finish each reflection to unlock.' :
-      !today.length ? 'Finish or repeat an assigned Everyday Life practice with a reflection today.' :
-      used >= limit ? 'All done for today. Practice again tomorrow.' : '';
-    const target = limit && (current || pending[0] || (used < limit && !today.length && pool[0]?.id));
-    return {day, data, used, target, pool: recent, left: reason ? 0 : limit - used, reason, total: credits(st.id)};
+    const assignments=assignedTo(st.id);
+    const eligible=assignments.map(a=>D.scenario(a.id)).filter(s=>s && D.topic(s.topic).group==='everyday' &&
+      s.choices.some(c=>c.kind==='strong') && s.choices.some(c=>c.kind==='risky'||c.kind==='mixed'));
+    const finished=s=>p[s.id]?.finishedAt || p[s.id]?.tries?.at(-1)?.at;
+    const completed=doneList(st.id).some(s=>p[s.id].tries.at(-1).note && new Date(finished(s)).toDateString()===day);
+    const assigned=assignments.some(a=>a.assignedAt && new Date(a.assignedAt).toDateString()===day);
+    const recent=eligible.filter(s=>isDone(st.id,s.id) && Date.now()-Date.parse(finished(s))<7*DAY);
+    // When all assignments are faith-based, use a neutral everyday scenario.
+    const pool=recent.length?recent:eligible.length?eligible:[D.scenario('heated')];
+    const limit=st.runLimit ?? 3, used=day===data.day?data.used:0;
+    const review=data.review && D.scenario(data.review) && (assignEntry(st.id,data.review) || data.extraReview===data.review);
+    const reason=!limit?'Runner is turned off.':review?'Finish your review reflection first.':
+      used>=limit?'All done for today. Practice again tomorrow.':
+      !completed && !assigned?'Finish one practice today to unlock Campus Rush.':'';
+    const target=limit && (review?data.review:(!completed && !assigned && used<limit && (openOne(st.id) || waiting(st.id)[0] || assignments[0]?.id)));
+    return {day,data,used,target,pool,left:reason?0:limit-used,reason,total:credits(st.id)};
   }
   function runnerCard(st) {
     const r = runnerState(st);
-    return '<section class="run-card"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
+    return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
       '</small><h2>Campus Rush' + (r.left ? ' unlocked!' : '') + '</h2>' +
       (r.reason || plural(r.left, 'run') + ' left today · Best ' + (r.data.best || 0) + ' m') +
       '</div>' + (r.target ? '<a class="btn sun" href="#/practice/' + esc(r.target) + '">' +
@@ -1478,7 +1498,7 @@
     const r = runnerState(st), d = r.data;
     return fold('runner', 'Runner · review activity', plural(d.count || 0, 'run') + ' · ' + (d.earned || 0) +
       ' credits · ' + plural(Number(d.correct) || 0, 'better choice') + (d.review ? ' · Review due: ' + esc(D.scenario(d.review)?.title || 'Practice') : ''),
-      '<label>Daily runs after assigned practice <select id="runLimit" data-sid="' + esc(st.id) + '">' +
+      '<label>Daily runs after a new assignment or completed practice <select id="runLimit" data-sid="' + esc(st.id) + '">' +
       [0,1,2,3,4,5].map(n => '<option value="' + n + '"' + (n === (st.runLimit ?? 3) ? ' selected' : '') + '>' + (n || 'Off') + '</option>').join('') +
       '</select></label><p>Each run earns up to 3 credits. A new scenario earns 20. Changes save automatically.</p>' +
       (Array.isArray(d.recent) && d.recent.length ? '<h3>Recent review runs</h3><ol class="run-log">' + d.recent.slice(0,5).filter(run => Array.isArray(run?.topics)).map(run => {
@@ -1498,6 +1518,7 @@
     const st = activeStudent();
     CRRunner.open(() => runnerState(student(st.id)), patch => {
       const p = prog(st.id);
+      if (patch.review && !assignEntry(st.id,patch.review)) patch.extraReview=patch.review;
       p._runner = Object.assign({}, p._runner, patch);
       save();
     }, () => { if (prog(st.id)._runner?.review) go('#/student'); else render(true); });
@@ -1582,6 +1603,7 @@
       return '<li class="' + (i + 1 < n ? 'was' : i + 1 === n ? 'now' : '') + '"' + (i + 1 === n ? ' aria-current="step"' : '') + '><span>' + (i + 1 < n ? ICON.check : i + 1) + '</span>' + l + '</li>';
     }).join('') + '</ol>';
   }
+  var restoredStep=!['practice','preview'].includes(route().name);
   function viewPlay(id, mode) {
     var s = D.scenario(id), st = activeStudent();
     if (!s) { go(mode === 'practice' ? '#/student' : '#/'); return null; }
@@ -1595,6 +1617,19 @@
         /* coming back to a started practice: they have seen this outcome, so the game is not replayed */
         if (choiceOf(s, lc)) { play.sel = lc; play.step = 3; play.shot = { skipped: true }; }
       }
+    }
+    if (reloading && !restoredStep) {
+      restoredStep=true;
+      try {
+        const saved=JSON.parse(sessionStorage.getItem(DRAFT));
+        sessionStorage.removeItem(DRAFT);
+        const owner=[MODE, WHO?.email, st?.code, st?.joined, st?.id].join('|');
+        if (saved && saved.owner===owner && saved.mode===mode && saved.id===id &&
+            saved.step>=1 && saved.step<=5 && (!saved.sel || choiceOf(s,saved.sel)) &&
+            (mode==='preview' || saved.step<3 || rec(st.id,id)?.tries?.at(-1)?.c===saved.sel)) {
+          Object.assign(play,{step:saved.step,sel:saved.sel,note:saved.note,value:saved.value,first:saved.first});
+        }
+      } catch {}
     }
     if (play.step > 2 && !play.sel) play.step = 2;
     return [playSituation, playChoose, playOutcome, playReflect, playComplete][play.step - 1](s);
@@ -1866,6 +1901,7 @@
       var st = activeStudent(), p = prog(st.id), r = p[s.id] || (p[s.id] = { tries: [], open: true });
       r.tries.push({ c: play.sel, at: new Date().toISOString() });
       save();
+      if (live()) flush();
     }
     play.step = 3;
     render(); focusTitle();
@@ -1886,9 +1922,10 @@
       delete r.open;
       r.finishedAt = new Date().toISOString();
       const runner = prog(st.id)._runner;
-      if (runner?.review === play.id) delete runner.review;
+      if (runner?.review === play.id) { delete runner.review; delete runner.extraReview; }
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
       save();
+      if (live()) flush();
     }
     play.note = text; play.step = 5;
     doneSound();
@@ -2020,7 +2057,9 @@
     var waitRows = queued.map(function (id) {
       var s = D.scenario(id);
       return '<li>' + art(id, 'art-tiny') + '<span class="arow-main"><strong>' + esc(s.title) + '</strong><span>' + esc(D.topic(s.topic).name) + '</span></span>' +
-        '<span class="wl-tags">' + whoChip(id) + progressChip(sid, id) + '</span></li>';
+        '<span class="wl-tags">' + whoChip(id) + progressChip(sid, id) + '</span>' +
+        (ctx.role==='parent' && assignEntry(sid,id)?.by==='parent' ?
+          '<button type="button" class="btn small ghost" data-act="remove-practice" data-id="'+esc(id)+'" data-sid="'+esc(sid)+'" aria-label="Remove '+esc(s.title)+'">Remove</button>' : '') + '</li>';
     }).join('');
     return '<div class="page">' +
       '<div class="ptop">' + ctx.top + '</div>' +
@@ -2361,18 +2400,28 @@
     '</div>';
   }
   /* while a class page or its board is open, students who join show up within a few seconds */
+  // Student responses omit the adult workspace version. Compare the fields students see.
+  function sameAssignments(j) {
+    if (MODE!=='student') return j.version===sync.version;
+    return j.doc?.students?.[0]?.runLimit===activeStudent()?.runLimit &&
+      JSON.stringify(j.doc?.assigned?.[WHO.sid] || [])===JSON.stringify(assignedTo(WHO.sid));
+  }
   function pollClass(r) {
     clearTimeout(pollTimer); pollTimer = 0;
     if (!PEEK && MODE === 'demo' && HAS_DB && !joinedDemo() && r.name === 'parent') { famPoll(); return; }
-    if (PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board')) return;
+    const studentDashboard=MODE==='student' && r.name==='student' && (!r.a || r.a==='runner');
+    if (!studentDashboard && (PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board'))) return;
     if (MODE === 'demo') { demoPoll(r); return; }
-    if (MODE !== 'adult') return;
+    if (!studentDashboard && MODE !== 'adult') return;
     pollTimer = setTimeout(function () {
-      if (document.visibilityState === 'hidden' || sync.busy || sync.timer) { pollClass(route()); return; }
+      if (document.visibilityState === 'hidden' || sync.busy || sync.timer || document.querySelector('.runner')) { pollClass(route()); return; }
       api('GET', '/api/state').then(function (j) {
         var now = route(), ae = document.activeElement;
-        if (j.status !== 200 || sync.busy || sync.timer || j.version === sync.version || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) { pollClass(now); return; }
-        state = fromServer(j); render(true);
+        if (studentDashboard && (now.name!=='student' || now.a!==r.a || document.querySelector('.runner'))) { pollClass(now); return; }
+        if (j.status !== 200 || sync.busy || sync.timer || sameAssignments(j) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) { pollClass(now); return; }
+        state = fromServer(j);
+        if(studentDashboard) sync.me=JSON.stringify(meOf());
+        render(true);
       }, function () { pollClass(route()); });
     }, 4000);
   }
@@ -2767,7 +2816,7 @@
       case 'value':
         if (!play) return;
         var v = el.getAttribute('data-value');
-        play.value = play.value === v ? null : v;
+        play.value = play.value === v ? null : v; rememberPractice();
         paintReflect();
         break;
       case 'pick-student':
@@ -2856,12 +2905,19 @@
         assignGroup = el.getAttribute('data-group');
         keepPlace(el, '[data-act="assign-group"][data-group="' + assignGroup + '"]');
         break;
+      case 'remove-practice': {
+        const sid=el.dataset.sid,id=el.dataset.id, entry=assignEntry(sid,id);
+        if (MODE==='student' || !state.family.includes(sid) || entry?.by!=='parent') return;
+        state.assigned[sid]=assignedTo(sid).filter(a=>a!==entry);
+        save();render(true);
+        break;
+      }
       case 'assign':
         if (planLock()) { go('#/pricing'); return; }
         var sid = el.getAttribute('data-sid'), id = el.getAttribute('data-id'), by = el.getAttribute('data-by') || 'parent', opt = el.hasAttribute('data-opt'), mine = assignEntry(sid, id);
         if (mine && mine.by !== by) return;
         if (mine && !!mine.opt === opt) state.assigned[sid] = assignedTo(sid).filter(function (a) { return a !== mine; });
-        else if (mine) { if (opt) mine.opt = true; else delete mine.opt; }
+        else if (mine) { mine.assignedAt=new Date().toISOString(); if (opt) mine.opt = true; else delete mine.opt; }
         else addAssign(state, sid, id, by, null, opt);
         save();
         keepPlace(el, '[data-act="assign"][data-id="' + id + '"]' + (opt ? '[data-opt]' : ':not([data-opt])'));
@@ -2948,7 +3004,7 @@
       return;
     }
     if (t.name === 'choice' && play) {
-      play.sel = t.value;
+      play.sel = t.value; rememberPractice();
       var s = D.scenario(play.id);
       Array.prototype.forEach.call(document.querySelectorAll('.choice'), function (l) { l.classList.toggle('is-selected', l.querySelector('input').checked); });
       var b = document.getElementById('continueBtn'); if (b) b.disabled = false;
@@ -2974,7 +3030,7 @@
     }
     if (e.target.id === 'libFind') { libFind = e.target.value.slice(0, 60); var lf = document.getElementById('libFound'); if (lf) lf.innerHTML = libFound(); return; }
     if (e.target.id !== 'reflectText' || !play) return;
-    play.note = e.target.value;
+    play.note = e.target.value; rememberPractice();
     paintReflect();
     if (!Talk.on) Talk.paint();
   });
@@ -3067,7 +3123,7 @@
     api('GET', '/api/state').then(function (j) {
       if (j.status !== 200 || sync.busy || sync.timer || play) return;
       var mine = {}; Object.keys(state.progress).forEach(function (k) { mine[k] = state.progress[k] || {}; });
-      if (j.version === sync.version && JSON.stringify(j.progress || {}) === JSON.stringify(mine)) return;
+      if (sameAssignments(j) && JSON.stringify(j.progress || {}) === JSON.stringify(mine)) return;
       state = fromServer(j);
       if (MODE === 'student') sync.me = JSON.stringify(meOf());
       render(true);
@@ -3130,18 +3186,23 @@
       try { sessionStorage.setItem('choiceLab.peek', pk[1]); } catch (e) { /* no storage */ }
       history.replaceState(null, '', location.pathname + location.search + '#/student');
     }
+    let sample=null, returningSample=false;
     try {
-      demo = localStorage.getItem(DEMO_KEY) === '1';
-      /* a demo left alone for hours ends (a child who joined with a code stays joined) */
-      var seen = Number(localStorage.getItem(DEMO_SEEN)) || 0, kept = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (demo && !(kept && kept.demoJoin) && Date.now() - seen > DEMO_IDLE) { localStorage.removeItem(DEMO_KEY); demo = false; }
-    } catch (e) { /* no storage */ }
+      const kept=JSON.parse(localStorage.getItem(KEY) || 'null');
+      demo=!!(kept?.demoJoin && localStorage.getItem(DEMO_KEY)==='1');
+      returningSample=!!sessionStorage.getItem(DEMO_TAB) || localStorage.getItem(DEMO_KEY)==='1';
+      if (!demo && reloading && ['practice','student','done'].includes(route().name))
+        sample=JSON.parse(sessionStorage.getItem(DEMO_TAB) || 'null');
+      sessionStorage.removeItem(DEMO_TAB);
+    } catch {}
     function begin(mode) {
       if (started) return;
       started = true;
+      if (mode==='guest' && sample) mode='demo';
       MODE = mode;
       if (WHO && WHO.paid) LOCKED = false;
-      if (!live()) state = mode === 'guest' ? migrate(emptyState()) : load();
+      if (!live()) state = mode === 'guest' ? migrate(emptyState()) : mode==='demo' && sample ? migrate(sample) : load();
+      if (mode==='guest' && ['parent','teacher'].includes(route().name) && returningSample) history.replaceState(null,'','#/');
       if (mode === 'static' || mode === 'demo') save(); /* keeps freshly made access codes and PINs the same on the next visit */
       if (MODE === 'student') sync.me = JSON.stringify(meOf());
       startPeek();

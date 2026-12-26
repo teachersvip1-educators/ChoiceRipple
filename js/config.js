@@ -41,11 +41,8 @@ window.CRConfig = {
      Accounts given the "member" plan by hand (npm run admin -- set-plan) always have access. */
   requirePlan: false,
 
-  /* The quick sports game on step 3 of a practice ("What could happen"): the student swipes up to
-     take one shot, kick or throw, and that reveals the outcome. Every swipe scores, whatever the choice was.
-     true   The game is shown once per practice. Students can skip it.
-     false  The outcome is shown straight away, as before. */
-  sportsGame: true,
+  /* The optional sports module is no longer loaded in index.html. */
+  sportsGame: false,
 
   /* Talk instead of typing: a "Talk instead of typing" button under the reflection box. The student
      speaks and their words appear in the box, where they can fix them.

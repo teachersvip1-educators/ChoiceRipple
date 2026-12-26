@@ -65,3 +65,13 @@
 .runner .hud button{min-width:40px}
 .runner .combo{font-size:clamp(10px,3vw,13px)}
 @media(max-width:360px){.runner .hud{font-size:12px}}
+.run-card .rush-cover{display:block;object-fit:cover;width:clamp(165px,27%,290px);aspect-ratio:2.2;border-radius:15px;box-shadow:0 4px 16px #090c282e}
+.run-card>div{flex:1 1 185px;min-width:0}
+.run-card .btn{max-width:100%}
+.run-card h2{font-size:clamp(21px,3vw,29px);line-height:1.1}
+.run-card .rush-cover+div small{color:#a8f6ff}
+@media(max-width:640px){
+.run-card{padding:14px;gap:12px;text-align:left}
+.run-card .rush-cover{width:100%;height:auto;max-height:165px}
+.run-card>.btn{display:flex;width:100%;justify-content:center}
+}

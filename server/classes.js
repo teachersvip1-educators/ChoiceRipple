@@ -33,7 +33,7 @@ function classLevel(doc, g) {
 function enroll(doc, g, sid) {
   if (g.students.indexOf(sid) < 0) g.students.push(sid);
   const list = doc.assigned[sid] || (doc.assigned[sid] = []);
-  const add = (id, opt) => { if (!list.some(a => a.id === id)) list.push(Object.assign({ id, by: 'teacher', g: g.id }, opt ? { opt: true } : {})); };
+  const add = (id, opt) => { if (!list.some(a => a.id === id)) list.push(Object.assign({ id, by: 'teacher', g: g.id, assignedAt: new Date().toISOString() }, opt ? { opt: true } : {})); };
   (g.assigned || []).forEach(id => add(id, false));
   (g.optional || []).forEach(id => add(id, true));
 }
