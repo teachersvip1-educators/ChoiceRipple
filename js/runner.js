@@ -132,7 +132,7 @@
   function canvasCourse(root,gear){
     const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
     root.prepend(canvas);
-    let w,h,zone=0,coins;
+    let w,h,zone=0,weather='Day';
     function resize(){
       w=root.clientWidth;h=root.clientHeight;
       const scale=Math.min(devicePixelRatio,2);
@@ -143,7 +143,7 @@
     function rect(x,y,a,b,color){ctx.fillStyle=color;ctx.fillRect(x,y,a,b);}
     function dot(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
     return {
-      zone(i){zone=i;},
+      zone(i,sky){zone=i;weather=sky;},
       dispose(){window.removeEventListener('resize',resize);},
       draw(d,x,y,event){
         const horizon=.31*h,unit=Math.min(w/7.4,h/9);
@@ -151,10 +151,12 @@
           const k=7/(7+z);
           return [w/2+lane*k*unit,horizon+h*.38*k,k*unit];
         }
-        rect(0,0,w,h,['#8fdcff','#94e0e0','#c9caff','#ffbaa3'][zone]);
+        const night=weather==='Night',wet=weather==='Rain';
+        rect(0,0,w,h,night?'#192348':wet?'#7397ae':'#8fdcff');
+        if(night)for(let i=0;i<60;i++)dot((i*177)%w,(i*i*19)%horizon,1,'white');
         dot(w*.72,h*.24,unit*.84,'#fff0aa');
-        rect(0,horizon,w,h,'#78c879');
-        ctx.fillStyle=zone===3?'#9d535a':'#43506c';
+        rect(0,horizon,w,h,night?'#224044':'#78c879');
+        ctx.fillStyle=['#b88458','#367c99','#43506c','#bb5749','#986740','#78543b'][zone];
         ctx.beginPath();ctx.moveTo(w/2,horizon);ctx.lineTo(w/2+unit*6.5,h);ctx.lineTo(w/2-unit*6.5,h);ctx.fill();
         for(let i=17;i>=0;i--){
           const z=i*4-d%4;
@@ -162,15 +164,30 @@
             const [a,b,k]=project(side*1.1,z);
             rect(a,b,.08*k,.55*k,'#fff');
             const [u,v]=project(side*4.6,z);
-            rect(u,v-k*2,k*.2,k*2,'#794938');
-            dot(u,v-k*2,k,zone===1?'#f59bc1':'#248057');
+            if(zone===0){
+              rect(u-k,v-5*k,2*k,5*k,i%2?'#468dc4':'#3876a7');
+              rect(u-.5*k,v-4*k,k,k*.18,'#193250');
+              rect(u-.25*k,v-2*k,k*.2,k*.5,'#eee');
+            }else if(zone===3){
+              for(let j=0;j<5;j++)rect(u-k+side*j*k,v-k*.6*(j+1),2*k,.6*k,j%2?'#4256c2':'white');
+            }else if(zone===1){
+              rect(u-k*.6,v-2*k,k*.2,k*2,'#f96255');
+              rect(u+k*.6,v-2*k,k*.2,k*2,'#f96255');
+              rect(u-k*.7,v-2*k,k*1.6,.25*k,'#ffce34');
+              rect(u-.4*k,v-k*.6,k,.18*k,'#2454ba');
+            }else{
+              rect(u,v-k*2,k*.2,k*2,'#794938');
+              if(zone===4){
+                ctx.fillStyle='#156755';ctx.beginPath();ctx.moveTo(u-k*1.4,v-k);
+                ctx.lineTo(u,v-5*k);ctx.lineTo(u+k*1.4,v-k);ctx.fill();
+              }else dot(u,v-k*2,k*(zone===5?1.8:1),'#248057');
+            }
           }
         }
-        if(event.type==='coins')coins=event;
-        if(coins)for(let i=5;i>=0;i--){
-          const z=coins.at+i*2-d;
-          if(z< -3 || coins.picked&(1<<i))continue;
-          const [a,b,k]=project(coins.lane*2.2,z);
+        for(let i=event.coins.length-1;i>=0;i--){
+          const coin=event.coins[i],z=coin.at-d;
+          if(z< -3 || z>48 || coin.picked)continue;
+          const [a,b,k]=project(coin.x,z);
           dot(a,b-.9*k,.35*k,'#ed9b18');dot(a,b-.94*k,.27*k,'#ffde4f');
         }
         if(event.type==='jump')for(const lane of event.lanes){
@@ -179,11 +196,13 @@
           for(let i=-2;i<3;i++)rect(a+i*.4*k,b-k,.19*k,.45*k,'white');
         }
         if(event.type==='gate')for(let i=0;i<2;i++){
-          const [a,b,k]=project(i?1.65:-1.65,Math.min(38,event.at-d));
+          const remaining=event.at-d;
+          const [a,b,k]=project(i?1.65:-1.65,remaining*46/(46+remaining));
           const color=i===event.good?'#00896e':'#cc3048';
           for(const side of [-1,1])rect(a+side*k*1.5,b-k*3,k*.13,k*3,color);
           rect(a-1.5*k,b-3*k,k*3,.6*k,color);
         }
+        if(wet)for(let i=0;i<100;i++)rect(i*137%w,(d*28+i*117)%h,1,12,'#d3efff99');
         const [a,b,k]=project(x,0),feet=b-y*k;
         if(gear[2])rect(a-.65*k,feet,1.3*k,.12*k,'#35f4cb');
         for(const side of [-1,1]){
@@ -250,7 +269,7 @@
           <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
         </svg>
         <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>${result?(result.record?'New best!':'Good practice.'):'Campus Rush'}</h1>
-        <p>${result?.message || 'Run as far as you can. Jump hurdles and steer toward the better choice.'}</p>
+        <p>${result?.message || 'Race through six places, from school halls to the jungle. Jump hurdles and steer toward the better choice.'}</p>
         <div class="rush-score">${result?result.score.toLocaleString()+' points · '+result.correct+' in a row':'Every 3 better choices boosts your score multiplier'}</div>
         <div class="stats">${result?`<strong>${result.distance} m<small>Distance</small></strong><strong>★ ${result.reward}<small>Credits</small></strong><strong>${result.correct}<small>Better choices</small></strong>`:
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
@@ -278,14 +297,14 @@
         startButton.disabled=true;
         startButton.textContent='Loading course…';
         const course=await Promise.race([
-          import('./course.mjs?v=coin-pass').then(m=>m.course).catch(()=>canvasCourse),
+          import('./course.mjs?v=campus-trails').then(m=>m.course).catch(()=>canvasCourse),
           new Promise(resolve=>setTimeout(()=>resolve(canvasCourse),4500))
         ]);
         if(!root.open)return;
         const r=read();
         if(!r.left){sound.pause();return menu();}
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
-          <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
+          <div class="prompt"></div><div class="route"><small></small><progress max="160" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
         try{world=course(root,r.data.gear||[]);}
         catch{
           root.querySelector('canvas')?.remove();
@@ -297,45 +316,79 @@
         root.querySelector('p').textContent='Could not start the course. Tap Start run to retry.';
       }finally{starting=false;}
     }
+    const encouragement=[
+      'Small steps count, too.', 'Courage starts with one try.', 'Your voice matters.',
+      'Be the friend you needed.', 'There is room for you here.', 'A pause can change a moment.',
+      'You can be kind and brave.', 'Practice makes hard things easier.', 'You get to choose your next step.',
+      'Keep going at your own pace.', 'One kind word can change a day.', 'You can ask for help.',
+      'Your best looks different every day.', 'Listen first. Then speak up.', 'Every try teaches you something.',
+      'Take a breath. Trust yourself.', 'Make room for someone new.', 'You can always try again.',
+      'Quiet courage counts.', 'You can start small.', 'Good friends let you be you.',
+      'A mistake is a chance to learn.', 'Cheer for someone else today.', 'You can feel nervous and still try.',
+      'Kindness takes strength.', 'Look how far you have come.', 'Your ideas are worth sharing.',
+      'Give yourself time to grow.', 'It takes courage to say sorry.', 'Little choices add up.',
+      'Stand tall. You belong.', 'A good listener makes a great friend.', 'You can say no and still be kind.',
+      'Today is another chance.', 'You have more than one way forward.', 'Be patient with yourself.'
+    ];
     function play(r){
       const {data,pool}=r;
       write({day:r.day,used:r.used+1,count:(data.count||0)+1});
       const meters=root.querySelector('#meters'),stars=root.querySelector('#stars'),prompt=root.querySelector('.prompt');
-      let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,step=0;
-      let deck=[],score=0;
+      let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,hurdles=0,hurdleBudget=3;
+      let deck=[],score=0,lastScenario,quotes=[],lastQuote;
+      const lapIndex=()=>Math.floor(d/(160*districts.length));
       root.oncancel=e=>{e.preventDefault();if(!paused)toggle();};
       const combo=root.querySelector('.combo');
-      const districts=['Maple Street','Willow Park','School Square','Sunset Stadium'];
+      const districts=['School Hall','Rainbow Playground','Maple Street','Stadium Track','Pine Forest','Jungle Trail'];
+      const conditions=['Day','Day','Rain','Night','Day','Rain'];
+      const coins=[];
+      let trailAt=7;
       const multiplier=()=>Math.min(5,1+Math.floor(correct/3));
       function award(n){score+=n*multiplier();}
       const gates=new Set(), route=root.querySelector('.route'), flash=root.querySelector('.flash');
       let event,zone=-1,bonus=0,hops=0;
-      function cheer(text){
+      function cheer(text,duration=1050){
         flash.textContent=text;
         flash.getAnimations().forEach(a=>a.cancel());
-        flash.animate([{opacity:1},{opacity:1,offset:.65},{opacity:0}],{duration:1050});
+        flash.animate([{opacity:1},{opacity:1,offset:.8},{opacity:0}],{duration});
+      }
+      function inspire(){
+        if(!quotes.length)quotes=encouragement.filter(q=>q!==lastQuote);
+        lastQuote=quotes.splice(Math.floor(Math.random()*quotes.length),1)[0];
+        cheer(lastQuote,2250);
       }
       function next(){
-        const cycle=d<190?['coins','gate','coins','jump']:['coins','gate','jump','coins','jump','gate','coins','jump'];
-        const type=cycle[step++%cycle.length];
-        if(!deck.length)deck=pool.slice();
-        const s=deck[Math.floor(Math.random()*deck.length)];
-        event={type,at:d+(type==='gate'?speed()*5:type==='coins'?16:speed()*Math.max(1.25,2.35-d/720)),
-          lane:type==='jump'?lane:step===1?0:Math.floor(Math.random()*3)-1,passed:0,picked:0,good:Math.random()<.5?0:1,s};
+        // Six hurdles per nine decisions initially. Carry fractions forward
+        // across laps, adding one per nine decisions each lap up to twelve.
+        const type=hurdles?'jump':'gate';
+        event={type,coins};
         if(type==='jump'){
+          hurdles--;
+          event.at=d+speed()*Math.max(1.25,1.95-d/740);
           event.lanes=[lane];
           if(d>190 && Math.random()<.65)event.lanes.push(lane===0?(Math.random()<.5?-1:1):0);
           if(d>460 && Math.random()<.35)event.lanes=[-1,0,1];
-        }
-        if(type==='gate'){
-          deck.splice(deck.indexOf(s),1);
+        }else{
+          hurdleBudget+=6+Math.min(6,lapIndex());
+          hurdles=Math.floor(hurdleBudget/9);
+          hurdleBudget%=9;
+          if(!deck.length)deck=pool.slice();
+          const count=!correct && r.recentCount?r.recentCount:deck.length;
+          let index=Math.floor(Math.random()*count);
+          if(deck.length>1 && deck[index]===lastScenario)index=(index+1)%deck.length;
+          const s=deck.splice(index,1)[0];
+          lastScenario=event.s=s;
+          event.good=Math.random()<.5?0:1;
+          // Let the quote linger during the approach, clear before the gate.
+          if(correct%2===1)inspire();
           const strong=s.choices.find(c=>c.kind==='strong');
           const risky=s.choices.find(c=>c.kind==='risky') || s.choices.find(c=>c.kind==='mixed');
           const title=s.title;
           event.labels=event.good?[risky.label,strong.label]:[strong.label,risky.label];
-          // Keep reading time independent of the increasing road speed.
-          const seconds=Math.max(5,Math.min(11,2+event.labels.join(' ').split(/ +/).length*.36));
-          event.at=d+speed()*seconds;
+          // Short approach with extra time for longer decisions. Center still waits.
+          const words=event.labels.join(' ').trim().split(/ +/).length;
+          const seconds=Math.max(3.4,Math.min(5.2,2.5+words*.1));
+          event.at=d+Math.min(132,speed()*seconds);
           cue(340,580,.18);
           prompt.innerHTML='<span></span><div><b></b><b></b></div>';
           prompt.firstChild.textContent=title;
@@ -344,7 +397,23 @@
             el.className=event.good===i?'helpful':'rough';
 
           });
-        }else prompt.textContent=type==='jump'?(event.lanes.length===3?'Jump the full barrier!':'Jump or switch lanes'):collected>=9?'Credit goal reached · Keep going!':'Collect stars · 3 stars earn 1 credit';
+        }
+        if(type==='jump')prompt.textContent=event.lanes.length===3?'Jump the full barrier!':'Jump or switch lanes';
+        // Equal rewards on each gate path. No coins directly inside a barrier.
+        const spacing=Math.max(2.25,speed()*.115);
+        trailAt=Math.max(trailAt,d+3);
+        for(;trailAt<event.at-4;trailAt+=spacing){
+          const remaining=event.at-trailAt;
+          let paths=[lane];
+          if(type==='gate'){
+            if(remaining<(event.at-d)*.58)paths=[-1,1];
+          }else{
+            if(remaining<speed()*.65)continue;
+            paths=[-1,0,1].filter(l=>!event.lanes.includes(l));
+            if(!paths.length)paths=[lane];
+          }
+          for(const path of paths)coins.push({at:trailAt,x:path*2.2});
+        }
       }
       function speed(){return Math.min(29,11+d*.034);}
       function move(i){
@@ -428,37 +497,36 @@
           if(!event.waiting){event.waiting=true;cheer('Swipe left or right');}
         }
         sound.pace(speed(),y>.08 || (event.waiting && !lane));
-        const stage=Math.floor(d/400);
+        const stage=Math.floor(d/160);
         if(stage!==zone){
           zone=stage;
-          world.zone(stage%districts.length);
-          route.firstChild.textContent=districts[stage%districts.length]+'   /   Lap '+(1+Math.floor(stage/districts.length));
+          const district=stage%districts.length,lap=Math.floor(stage/districts.length);
+          const weather=district===0?'Day':conditions[(district+lap)%conditions.length];
+          world.zone(district,weather);
+          route.firstChild.textContent=districts[district]+' · '+weather+' · Lap '+(lap+1);
         }
-        route.lastChild.value=d%400;
+        route.lastChild.value=d%160;
         const delta=d-event.at;
-        if(event.type==='coins'){
-          // Test at the instant the runner crosses each coin, even on slow frames.
-          while(event.passed<6 && delta>=2*event.passed){
-            const i=event.passed++;
-            const t=(event.at+2*i-prevD)/(d-prevD);
-            const lateral=prevX+(x-prevX)*t-event.lane*2.2;
-            const height=prevY+(y-prevY)*t;
-            if(Math.abs(lateral)>.56 || height>1.02)continue;
-            event.picked|=1<<i;
-            collected++;cue(840+i*70,1550,.11);award(10);bonus=.36;
-            if(collected%3===0 && collected<=9)cheer('+1 Courage Credit');
-          }
-          if(event.passed===6)next();
-        }else if(delta>=0){
+        while(coins.length && coins[0].at<d-7)coins.shift();
+        for(const coin of coins){
+          if(coin.at>d)break;
+          if(coin.at<=prevD || coin.picked)continue;
+          const t=(coin.at-prevD)/(d-prevD);
+          const lateral=prevX+(x-prevX)*t-coin.x;
+          const height=prevY+(y-prevY)*t;
+          if(Math.abs(lateral)>.56 || height>1.02)continue;
+          coin.picked=true;
+          collected++;cue(840+collected%6*70,1550,.1);award(10);bonus=.36;
+        }
+        if(delta>=0){
           if(event.type==='jump'){
-            if(y>=.8){hops++;cue(470,760);award(25);cheer('Nice hop!');}
+            if(y>=.8){hops++;cue(470,760);award(25);}
             if(event.lanes.some(l=>Math.abs(x-l*2.2)<=1.1) && y<.8)return finish('Tripped on a hurdle? That happens. Take a breath and try again.');
           }else{
             gates.add(event.s.id);
             if(!lane){d=event.at-4;return;}
             if((lane>0?1:0)!==event.good)return finish('Let’s try that topic together. Your next practice is ready.',event.s.id);
             correct++;cue(575,1260,.3);award(100);
-            cheer(correct%3===0?correct+' in a row · ×'+multiplier():'✓ Better choice');
           }
           next();
         }

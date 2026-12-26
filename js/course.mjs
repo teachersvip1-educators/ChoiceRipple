@@ -17,7 +17,8 @@ export function course(root, gear) {
   const observer = new ResizeObserver(resize);
   observer.observe(root);
   resize();
-  scene.add(new T.HemisphereLight(0xfffaff,0xbbcaff,1.9));
+  const skyLight=new T.HemisphereLight(0xfffaff,0xbbcaff,1.9);
+  scene.add(skyLight);
   const sun = new T.DirectionalLight(0xffe5bd,2.2);
   sun.position.set(-8,12,5);
   scene.add(sun);
@@ -33,73 +34,129 @@ export function course(root, gear) {
     parent.add(m); m.position.set(x,y,z); m.scale.set(w,h,d); return m;
   }
   const white=0xfffafa, navy=0x202841, gold=0xffbb16;
-  shape(scene,0x71cb77,0,-.24,-38,160,.4,110);
-  shape(scene,0x46526f,0,-.1,-38,7,.2,110);
-  for(const side of [-1,1]){
-    shape(scene,0xcbd5dc,side*4.25,.02,-38,1.5,.1,110);
-    shape(scene,gold,side*3.5,.05,-38,.13,.12,110);
-  }
+  const ground=shape(scene,0x71cb77,0,-.24,-38,160,.4,110);
+  const road=shape(scene,0x46526f,0,-.1,-38,7,.2,110);
+  const clouds=group(scene);
   for(let i=0;i<7;i++){
-    const cloud=group(scene,(i-3)*12,8+(i%3)*3,-35-i%2*10);
+    const cloud=group(clouds,(i-3)*12,8+(i%3)*3,-35-i%2*10);
     for(let j=-1;j<=1;j++)shape(cloud,white,j*2,-Math.abs(j)*.8,0,5,2.7,3,ball);
   }
-  // Each district uses the same recycled blocks with its own landmarks.
-  const blocks = Array.from({length:10},(_,i)=>{
-    const b=group(scene);
-    for(const s of [-1,1]){
-      for(const z of [-2,2]) shape(b,white,s*1.1,.01,z,.07,.02,2);
-      shape(b,0x764532,s*5.6,1,0,.32,2,.32);
-      shape(b,i%2?0x13895c:0x29ab65,s*5.6,2.45,0,2.3,3,2.3,ball);
-      if((i+(s===1?1:0))%3===0){
-        shape(b,navy,s*4.75,1.95,-3,.12,3.9,.12);
-        shape(b,navy,s*4.2,3.9,-3,1.18,.13,.13);
-        shape(b,white,s*3.7,3.78,-3,.6,.18,.4);
-        continue;
+  const cone=new T.ConeGeometry(.5,1,8);
+  const batches=[],matrix=new T.Matrix4();
+  // Build only the active district. Its scenery wraps every 80 metres.
+  function street(block,i,zone){
+    const box=(...args)=>shape(block,...args);
+    for(const side of [-1,1]){
+      const s=side, n=i+(s>0?1:0);
+      const lane=zone===3?8:zone>=4?1.1:3;
+      box(zone>=4?0xc99361:white,s*1.1,.008,0,.055,.012,lane);
+      box(zone>=4?0x83613e:zone===2?gold:white,s*3.45,.018,0,.1,.035,8);
+      if(zone===0){
+        // Two-tone lockers, classroom doors and framed displays.
+        box(0xffe8bc,s*4.45,3,0,.3,6,8);
+        box(0x3c728a,s*4.22,.72,0,.18,1.44,8);
+        if(n%3===0){
+          box(0x905343,s*4,1.85,0,.36,3.7,2.35);
+          box(0x99dfef,s*3.8,2.58,0,.1,1.5,1.52);
+          box(gold,s*3.73,1.5,.89,.15,.22,.22,ball);
+          box(0x17558c,s*4,4.1,0,.18,.6,1.7);
+        }else{
+          for(let j=-2;j<=2;j++){
+            const z=j*1.04;
+            box(n%2?0x147fb0:0x1da2aa,s*4,1.55,z,.68,3.1,.99);
+            for(const y of [2.52,2.71])box(navy,s*3.65,y,z,.035,.06,.56);
+            box(white,s*3.63,1.48,z+.31,.08,.3,.065);
+          }
+          box(0x204d6c,s*3.95,4.18,0,.18,1.68,4.7);
+          for(let j=-1;j<=1;j++)box([0xffcd54,0xff8465,0xa4f5ed][j+1],s*3.83,4.18,j*1.34,.08,1.12,.99).rotation.x=j*.09;
+        }
+      }else if(zone===1){
+        // Alternating swings and climbing towers with slides.
+        box(0xffd589,s*6,.01,0,4.8,.04,7.7);
+        if(n%2){
+          for(const z of [-2,2]){
+            box(0xe24a4d,s*4.45,1.72,z,.19,3.5,.19);
+            box(0xe24a4d,s*6.1,1.72,z,.19,3.5,.19);
+            box(gold,s*5.28,3.4,z,1.9,.24,.24);
+          }
+          box(gold,s*5.28,3.4,0,.22,.21,4.25);
+          for(const z of [-1,1]){
+            for(const dz of [-.42,.42])box(navy,s*5.28,2.08,z+dz,.045,2.6,.045);
+            box(0x4160c6,s*5.28,.78,z,.72,.16,1.12);
+          }
+        }else{
+          box(0x2862b6,s*5,1.1,-2,1.9,2.2,1.9);
+          for(const z of [-2.8,-1.2])box(0xf47843,s*4.2,3,z,.17,1.8,.17);
+          box(0xff4f5f,s*5,4,-2,3.6,1.7,3.6,cone);
+          box(gold,s*5,1.16,.7,1.55,.2,4.25).rotation.x=.53;
+          for(const x of [4.2,5.8])box(0xff7832,s*x,1.33,.7,.14,.38,4.25).rotation.x=.53;
+        }
+        box(0x128064,s*8.2,2.7,1,4,5.6,4,ball);
+      }else if(zone===2){
+        box(0xa5b5c9,s*4.6,.04,0,2.2,.1,8);
+        box(navy,s*4.36,2.4,1,.13,4.8,.13);
+        box(navy,s*3.95,4.8,1,1,.14,.18);
+        box(0xffec8f,s*3.61,4.64,1,.65,.2,.52);
+        const floors=2+n%4;
+        box([0xe68066,0x4a79ae,0xc78a56][n%3],s*8,floors,0,5,2*floors,7.2);
+        for(let y=1;y<2*floors;y+=2)for(let z=-2;z<=2;z+=2)
+          box((z+y+n)%3?0xffdd8f:0x254a72,s*5.45,y,z,.16,1.04,1.22);
+      }else if(zone===3){
+        for(let k=0;k<6;k++)box(k%2?0x3b4da4:white,s*(4.8+k),k*.63,0,1,.7,8);
+        box(white,s*4.15,2,0,.1,4,.1);
+        box(n%2?0xff505e:gold,s*4.15,3.56,.7,.1,.86,1.4);
+        if(n%3===0){
+          box(navy,s*6,3.6,-2,.24,7.2,.24);
+          for(let j=-1;j<=1;j++)box(0xfffaca,s*(6+j*.73),7,-2,.69,.85,.4);
+        }
+      }else if(zone===4){
+        for(let j=0;j<3;j++){
+          const x=s*(4.7+j*2.6),z=(n+j*3)%7-3;
+          box(0x804830,x,1.8,z,.54,3.6,.54);
+          for(let l=0;l<3;l++)box([0x075044,0x137157,0x31966a][l],x,3+l*1.6+j*.7,z,4.4-l,4,4.4-l,cone);
+        }
+        box(0x7d8c84,s*4.15,.23,2,1.2,.86,1.4,ball);
+        for(let j=0;j<3;j++)box(0xe94b42,s*(3.8+j*.25),.3,-1+j*.37,.49,.4,.49,ball);
+      }else{
+        box(0x68452b,s*5.6,4,0,1.1,8,1.1).rotation.z=s*.12;
+        box(0x095438,s*5.2,7.7,0,9,4,10,ball);
+        for(let j=-2;j<=2;j++){
+          box(0x2b8042,s*3.83,6.4,j*1.65,.085,2.4+(n+j)%3,.085);
+          box(j%2?0x46b548:0x1e8537,s*4.52,1,j*1.54,2.68,.68,1.33,ball).rotation.z=s*(j*.33);
+          box(j%2?0xff673d:gold,s*3.85,1.43,j*1.54,.53,.65,.6,ball);
+        }
       }
-      const park=group(b,s*8,0,-2);
-      park.userData.zone=1;
-      shape(park,0x88543b,0,1.5,0,.5,3,.5);
-      shape(park,0xff8ea0,0,3.5,0,4,4,4,ball);
-      for(const z of [-2,2])shape(park,0x33925a,-s,.44,z,2,.95,2,ball);
-      const stands=group(b,s*7,0,-2);
-      stands.userData.zone=3;
-      for(let k=0;k<6;k++)shape(stands,k%2?0x4457bf:white,s*k,k*.63,0,1,.7,8);
-      shape(stands,white,0,2,0,.09,4,.09);
-      shape(stands,0xff4b52,0,3.6,.7,.1,.8,1.4);
-      const school = group(b,s*10,0,-3);
-      school.userData.school=true;
-      shape(school,[0xeb9571,0xffd38e,0xffecd2][i%3],0,2,0,6,4,6);
-      shape(school,0x38618b,0,4,0,6.4,.35,6.4);
-      for(const y of [1.15,2.95]) for(const z of [-1.8,0,1.8])
-        shape(school,0x41749b,-s*3,y,z,.08,1,1.25);
-      shape(school,navy,0,1,3,1.6,2,.1);
-      const tower=group(b,s*10,4,-3);
-      tower.userData.zone=2;
-      shape(tower,0xde7051,0,1.4,0,5,3,5);
-      shape(tower,0x384882,0,3,0,5.5,.4,5.5);
-      shape(tower,white,-s*2.55,1.5,0,.18,2.1,2.1,ball);
-      shape(tower,navy,-s*2.68,1.85,0,.1,.72,.11);
-      shape(tower,navy,-s*2.68,1.5,.24,.1,.11,.48);
     }
-    if(i%4===0) for(let k=-3;k<=3;k++)shape(b,white,k,.016,0,.65,.02,1.5);
-    return b;
-  });
-  // Batch the repeating street geometry to keep draw calls low on phones.
-  const batches = [];
-  const matrix=new T.Matrix4();
-  for(const geo of [cube,ball]){
-    const parts=[];
-    blocks.forEach((block,i)=>{
-      block.updateMatrixWorld();
-      block.traverse(m=>{if(m.geometry===geo) parts.push({m,i});});
-      block.visible=false;
-    });
-    const material=new T.MeshLambertMaterial({flatShading:true});
-    const mesh=new T.InstancedMesh(geo,material,parts.length);
-    mesh.frustumCulled=false;
-    parts.forEach(({m},j)=>mesh.setColorAt(j,m.material.color));
-    scene.add(mesh);
-    batches.push({parts,mesh});
+    if(zone===0){
+      box(0xfff5de,0,5.7,0,9,.18,8);
+      box(white,0,5.48,0,2.7,.16,1.38);
+      box(0x225786,0,5.35,3.8,9,.45,.3);
+    }
+    if(zone===2 && i%4===0)for(let j=-3;j<=3;j++)box(white,j,.016,0,.67,.02,1.5);
+    if(zone===3 && i%3===0)box(white,0,.018,0,6.9,.012,.15);
+  }
+  function clearStreet(){
+    for(const {mesh} of batches){scene.remove(mesh);mesh.dispose();mesh.material.dispose();}
+    batches.length=0;
+  }
+  function build(zone){
+    clearStreet();
+    const groups=new Map();
+    for(let i=0;i<10;i++){
+      const b=new T.Group();
+      street(b,i,zone);
+      b.updateMatrixWorld();
+      for(const m of b.children){
+        if(!groups.has(m.geometry))groups.set(m.geometry,[]);
+        groups.get(m.geometry).push({m,i});
+      }
+    }
+    for(const [geo,parts] of groups){
+      const mesh=new T.InstancedMesh(geo,new T.MeshLambertMaterial({flatShading:true}),parts.length);
+      mesh.frustumCulled=false;
+      parts.forEach(({m},j)=>mesh.setColorAt(j,m.material.color));
+      scene.add(mesh);batches.push({mesh,parts});
+    }
   }
   const hero=group(scene), pink=gear[0]?0x8851fa:0xf44365, shirt=gear[1]?gold:0x13cabc;
   shape(hero,shirt,0,.91,0,.61,.74,.42,ball);
@@ -123,12 +180,37 @@ export function course(root, gear) {
   const hurdles=group(scene);
   for(const s of [-1,1])shape(hurdles,navy,s*.87,.43,0,.12,.86,.14);
   for(let i=-3;i<=3;i++)shape(hurdles,i%2?white:0xff6721,i*.28,.76,0,.28,.28,.2);
-  const coins=Array.from({length:6},()=>{
-    const c=group(scene);
-    shape(c,gold,0,0,0,.69,.69,.21,ball);
-    shape(c,0xfff393,0,0,.11,.32,.32,.05).rotation.z=.785;
-    return c;
-  });
+  const coinGeo=new T.CylinderGeometry(.34,.34,.13,12);
+  coinGeo.rotateX(Math.PI/2);
+  const stamp=document.createElement('canvas');
+  stamp.width=stamp.height=128;
+  const face=stamp.getContext('2d');
+  face.fillStyle='#ffb020';face.fillRect(0,0,128,128);
+  face.strokeStyle='#ffe988';face.lineWidth=7;
+  face.beginPath();face.arc(64,64,54,0,Math.PI*2);face.stroke();
+  face.beginPath();
+  for(let i=0;i<10;i++){
+    const a=i*Math.PI/5,r=i%2?19:43;
+    face.lineTo(64+r*Math.sin(a),64-r*Math.cos(a));
+  }
+  face.fillStyle='#fff6a9';face.fill();
+  const stampTexture=new T.CanvasTexture(stamp);
+  stampTexture.colorSpace=T.SRGBColorSpace;
+  // At most two coins per row, spaced at least 2.25 m apart in a 60 m window.
+  const coins=new T.InstancedMesh(coinGeo,new T.MeshBasicMaterial({map:stampTexture}),60);
+  coins.frustumCulled=false;
+  scene.add(coins);
+  const drops=new Float32Array(240*6);
+  const streaks=Array.from({length:240},()=>[Math.random()*22-11,Math.random()*13,Math.random()*34]);
+  const rainGeo=new T.BufferGeometry();
+  rainGeo.setAttribute('position',new T.BufferAttribute(drops,3));
+  const rain=new T.LineSegments(rainGeo,new T.LineBasicMaterial({color:0xd5f5ff,transparent:true,opacity:.58}));
+  rain.frustumCulled=false;
+  const skyGeo=new T.BufferGeometry(),dots=[];
+  for(let i=0;i<360;i++)dots.push(Math.random()*90-45,Math.random()*32+1,-35-Math.random()*17);
+  skyGeo.setAttribute('position',new T.Float32BufferAttribute(dots,3));
+  const stars=new T.Points(skyGeo,new T.PointsMaterial({color:0xfff6d6,size:.21,fog:false}));
+  scene.add(stars,rain);
   const sparks=Array.from({length:10},()=>shape(scene,gold,0,0,0,.12,.12,.12,ball));
   const gateColors=[0x12c6a6,0xf44365].map(color=>new T.MeshLambertMaterial({color}));
   const barriers=[hurdles,hurdles.clone(),hurdles.clone()];
@@ -136,7 +218,7 @@ export function course(root, gear) {
   const orb=shape(scene,0xffefac,-13,12,-48,9,9,9,ball);
   orb.material.emissive.setHex(0xffbe55);
   // Reuse the sign textures, repainting once per choice gate.
-  let lastGate,coinRow;
+  let lastGate;
   const signs=[];
   function paint({canvas,texture},label,good){
     const ctx=canvas.getContext('2d');
@@ -173,25 +255,27 @@ export function course(root, gear) {
     return g;
   });
   return {
-    zone(i){
-      scene.background.setHex([0x99ddff,0x85e0de,0xb6b6ff,0xffb589][i]);
-      scene.fog.color.setHex([0xa4e3ff,0xb1f4dd,0xdcd9ff,0xffd2af][i]);
-      mats.get(0x46526f).color.setHex([0x46526f,0x487274,0x454365,0xa84d51][i]);
-      sun.color.setHex([0xffe5bd,0xfffcde,0xffdae8,0xffbf98][i]);
-      batches.forEach(({parts,mesh})=>{
-        parts.forEach(({m},j)=>{
-          const tag=m.parent.userData;
-          parts[j].hidden=(tag.school && i%2===1)||(tag.zone!=null && tag.zone!==i);
-          const tree=[0x13895c,0x29ab65].includes(m.material.color.getHex());
-          mesh.setColorAt(j,tree && i?new T.Color(i===1?0x42b259:0xec8340):m.material.color);
-        });
-        mesh.instanceColor.needsUpdate=true;
-      });
+    zone(i,weather){
+      const night=weather==='Night',wet=weather==='Rain';
+      scene.background.setHex(night?0x101635:wet?0x7896b0:0x99ddff);
+      scene.fog.color.setHex(night?0x263461:wet?0x93abba:0xc6eaff);
+      scene.fog.near=wet?13:night?25:35;
+      scene.fog.far=wet?59:85;
+      ground.material.color.setHex(i===5?0x145936:i===4?0x478558:0x71cb77);
+      road.material.color.setHex([0xb78051,0x387d9b,0x41516c,0xb54a40,0x926342,0x795032][i]);
+      sun.color.setHex(night?0x98acff:wet?0xc7dafa:0xffe5bd);
+      sun.intensity=night ? .8 : wet ? 1.2 : 2.2;
+      skyLight.intensity=night?1.05:1.9;
+      rain.visible=wet && i!==0;stars.visible=night && i!==0;
+      clouds.visible=!night && i!==0;
+      orb.visible=!wet && i!==0;
+      orb.material.emissive.setHex(night?0xdeeaff:0xffbe55);
+      build(i);
     },
     draw(d,x,y,event,bonus,lane){
       for(const {mesh,parts} of batches){
         parts.forEach(({m,i},j)=>{
-          if(parts[j].hidden){matrix.makeScale(0,0,0);mesh.setMatrixAt(j,matrix);return;}
+
           matrix.copy(m.matrixWorld);
           matrix.elements[14]+= (d+i*8)%80-72;
           mesh.setMatrixAt(j,matrix);
@@ -218,15 +302,26 @@ export function course(root, gear) {
         barrier.visible=event.type==='jump' && i<event.lanes.length;
         if(barrier.visible)barrier.position.set(event.lanes[i]*2.2,0,d-event.at);
       });
-      // The next obstacle may already be active while missed coins pass the camera.
-      if(event.type==='coins')coinRow=event;
-      coins.forEach((coin,i)=>{
-        if(!coinRow){coin.visible=false;return;}
-        const z=d-coinRow.at-i*2;
-        coin.visible=z<7 && !(coinRow.picked & (1<<i));
-        coin.position.set(coinRow.lane*2.2,.9,z);
-        coin.rotation.y=d*.32;
-      });
+      let count=0;
+      for(const coin of event.coins){
+        if(coin.at-d>53)break;
+        if(coin.picked)continue;
+        matrix.makeRotationY(Math.sin(d*.38+coin.at*.14)*1.17);
+        matrix.setPosition(coin.x,.9,d-coin.at);
+        coins.setMatrixAt(count++,matrix);
+      }
+      coins.count=count;
+      coins.instanceMatrix.needsUpdate=true;
+      if(rain.visible){
+        const time=performance.now()*.001;
+        for(let j=0;j<drops.length;j+=6){
+          const [x,start,depth]=streaks[j/6];
+          const y=12-((start+time*14)%13), z=5-((depth+34-d%34)%34);
+          drops[j]=x;drops[j+1]=y;drops[j+2]=z;
+          drops[j+3]=x-.035;drops[j+4]=y-.42;drops[j+5]=z+.12;
+        }
+        rainGeo.attributes.position.needsUpdate=true;
+      }
       if(event.type==='gate' && event!==lastGate){
         signs.forEach((sign,i)=>paint(sign,event.labels[i],event.good===i));
         lastGate=event;
@@ -234,14 +329,16 @@ export function course(root, gear) {
       gates.forEach((gate,i)=>{
         gate.visible=event.type==='gate';
         const remaining=Math.max(0,event.at-d);
-        gate.position.z=-remaining*50/(50+remaining);
+        gate.position.z=-remaining*46/(46+remaining);
         gate.children.forEach(m=>{if(m!==signs[i].panel)m.material=gateColors[event.good===i?0:1];});
       });
       renderer.render(scene,camera);
     },
     dispose(){
       observer.disconnect();signs.forEach(({panel,texture})=>{panel.geometry.dispose();panel.material.dispose();texture.dispose();});gateColors.forEach(m=>m.dispose());
-      batches.forEach(({mesh})=>{mesh.dispose();mesh.material.dispose();});
+      clearStreet();cone.dispose();
+      for(const obj of [rain,stars,coins]){obj.geometry.dispose();obj.material.dispose();}
+      coins.dispose();stampTexture.dispose();
       mats.forEach(m=>m.dispose()); cube.dispose(); ball.dispose(); renderer.dispose();
     }
   };

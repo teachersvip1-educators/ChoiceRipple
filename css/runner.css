@@ -33,7 +33,8 @@
 .runner .prompt span{color:white}
 .runner .prompt div{align-items:stretch}
 .runner .prompt b{flex:1;pointer-events:none;border-radius:12px;padding:9px 5px;background:#2d476e;color:#fff;overflow-wrap:anywhere}
-.runner .flash{position:absolute;top:34%;opacity:0;color:#ffe474;font-size:23px;font-weight:900;text-shadow:0 2px 4px #11254c;pointer-events:none}
+.runner .flash{position:absolute;bottom:15%;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;box-sizing:border-box;border-radius:14px;padding:7px 12px;opacity:0;background:#101638ed;color:#ffe474;font-size:clamp(14px,3.8vw,18px);font-weight:800;text-align:center;pointer-events:none}
+@media(max-height:520px){.runner .flash{bottom:25%}}
 .runner:has(article:only-child){background:radial-gradient(ellipse at top,#3f619b,#112545 65%)}
 .run-log{list-style:none;padding:0}
 .run-log li{padding:12px 0;border-top:1px solid #8398ab55}

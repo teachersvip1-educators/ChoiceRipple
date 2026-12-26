@@ -249,7 +249,7 @@
         /* a student was just added: show their new access code and PIN on the page the adult is on */
         if (news.length && !play) {
           var r = route(), on = news.filter(function (sid) { return sid === r.a || sid === r.b; })[0];
-          if (on) { showPin = on; folds.access = true; }
+          if (on) { showPin = on; }
           render(true);
         }
         return true;
@@ -1080,7 +1080,7 @@
       /* a sign-in link or a class's QR code: carry the code to the code page. A class code (5) then asks
          for a first name; a student's own access code (6) for their PIN */
       var jc = String(r.a || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-      if (ACCESS || MODE === 'guest' || jc.length === 5) {
+      if (ACCESS || HAS_DB || jc.length === 5) {
         joinCode = jc;
         var cur = activeStudent();
         if (cur && cur.code !== joinCode && MODE !== 'student') { state.active = null; save(); }
@@ -1369,8 +1369,8 @@
         '<label class="field" id="nameBox"' + (kind === 'class' ? '' : ' hidden') + '><span>Your first name</span><input name="name" maxlength="30" autocomplete="off" autocapitalize="words" spellcheck="false"></label>' +
         '<label class="field" id="pinBox"' + (kind === 'pin' ? '' : ' hidden') + '><span>PIN</span><input name="pin" class="codein" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="4 digits"></label>' +
         '<p id="signInMsg" class="voice-status" role="alert"></p>' +
-        '<button class="btn primary big block" type="submit" id="codeGo">' + (kind === 'pin' ? 'Open my practice ' : 'Join my class ') + ICON.arrow + '</button></form>' +
-      '<p class="hint">A class code has 5 letters and numbers. A code just for you has 6, and comes with a 4-digit PIN.</p>' +
+        '<button class="btn primary big block" type="submit" id="codeGo">Open my practice ' + ICON.arrow + '</button></form>' +
+      '<p class="hint">Enter your first name with a 5-character code or your 4-digit PIN with a 6-character code.</p>' +
       '<p class="hint">No code, or forgot your PIN? Ask your teacher or parent.</p>' +
       (MODE === 'guest' ? '<p class="hint">Just looking? <a href="#/demo">Try the demo</a> with sample students.</p>' : '') +
     '</section></div>';
@@ -1476,14 +1476,15 @@
     const assigned=assignments.some(a=>a.assignedAt && new Date(a.assignedAt).toDateString()===day);
     const recent=eligible.filter(s=>isDone(st.id,s.id) && Date.now()-Date.parse(finished(s))<7*DAY);
     // When all assignments are faith-based, use a neutral everyday scenario.
-    const pool=recent.length?recent:eligible.length?eligible:[D.scenario('heated')];
+    // Lead with recent practice, then rotate through the other assigned topics.
+    const pool=eligible.length?[...recent,...eligible.filter(s=>!recent.includes(s))]:[D.scenario('heated')];
     const limit=st.runLimit ?? 3, used=day===data.day?data.used:0;
     const review=data.review && D.scenario(data.review) && (assignEntry(st.id,data.review) || data.extraReview===data.review);
     const reason=!limit?'Runner is turned off.':review?'Finish your review reflection first.':
       used>=limit?'All done for today. Practice again tomorrow.':
       !completed && !assigned?'Finish one practice today to unlock Campus Rush.':'';
     const target=limit && (review?data.review:(!completed && !assigned && used<limit && (openOne(st.id) || waiting(st.id)[0] || assignments[0]?.id)));
-    return {day,data,used,target,pool,left:reason?0:limit-used,reason,total:credits(st.id)};
+    return {day,data,used,target,pool,recentCount:recent.length,left:reason?0:limit-used,reason,total:credits(st.id)};
   }
   function runnerCard(st) {
     const r = runnerState(st);
@@ -1984,7 +1985,7 @@
             '<p class="kid-last">' + lastPracticed(s.id) + '</p></div>' +
           '<div class="kid-acts"><button type="button" class="btn small primary" data-act="open-as" data-sid="' + s.id + '">Start as ' + esc(first(s.name)) + ' ' + ICON.arrow + '</button>' +
             (planLock() ? '' : '<a class="btn small ghost" data-act="assign-for" href="#/parent/' + s.id + '" aria-label="Assign practice to ' + esc(s.name) + '">' + ICON.plus + ' Assign practice</a>') +
-            '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile">Open profile</a></div></article>';
+            '<a class="btn small ghost" href="#/parent/' + s.id + '" aria-label="Open ' + esc(s.name) + '’s profile' + (HAS_DB || ACCESS ? ' and code' : '') + '">' + (HAS_DB || ACCESS ? 'Profile &amp; code' : 'Open profile') + '</a></div></article>';
       }).join('') + '</div>' +
       (kids.length ? addForm : '') +
     '</div>';
@@ -2065,6 +2066,7 @@
       '<div class="ptop">' + ctx.top + '</div>' +
       '<section class="profile">' + avatar(st, 'xxl') +
         '<div class="profile-main"><p class="eyebrow">Student profile</p><h1>' + esc(st.name) + '</h1>' +
+          studentAccessCard(st, fn) +
           '<p class="profile-meta">' + gradeText(st) + ' · Practicing since ' + new Date(st.joined).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + lastPracticed(sid) + ' · ' + credits(sid) + ' Courage Credits</p>' +
           '<p class="profile-note">' + fn + ' sees only the practices assigned or offered here, with the same name and character.</p>' +
           '<div class="profile-actions">' + (L ? '' : '<button type="button" class="btn primary" data-act="jump-assign">' + ICON.plus + ' Assign practice to ' + fn + '</button>') +
@@ -2091,32 +2093,52 @@
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
         voiceField('setVoice', st.voice, ' data-sid="' + sid + '"') +
         '<p class="hint">' + fn + ' can’t change the grade level or the voice.</p>') +
-      (ACCESS || MODE === 'adult' ? accessFold(st, fn) : MODE === 'demo' && HAS_DB ? famFold(st, fn) : '') +
     '</div>';
   }
 
-  /* how a student signs in: their access code and PIN */
-  function accessFold(st, fn) {
-    var sid = st.id, link = location.href.split('#')[0] + '#/join/' + st.code;
-    if (MODE !== 'adult') {
-      return fold('access', 'Student sign-in', fn + ' opens only their own profile with this access code and a 4-digit PIN. No email address needed.',
-        '<dl class="access"><div><dt>Access code</dt><dd>' + esc(st.code) + '</dd></div><div><dt>PIN</dt><dd>' + (showPin === sid ? esc(st.pin) : '••••') + '</dd></div></dl>' +
-        '<div class="actions"><button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + (showPin === sid) + '">' + (showPin === sid ? 'Hide PIN' : 'Show PIN') + '</button>' +
-          '<button type="button" class="btn small ghost" data-act="pin-reset" data-sid="' + sid + '">Reset PIN</button></div>' +
-        '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(link) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN.</p>');
-    }
-    /* on the server a PIN is kept scrambled: an adult sees it only right after it is made */
-    var p = freshPins[sid], shown = !!p && showPin === sid;
-    return fold('access', 'Student sign-in', fn + ' signs in on any device with this access code and a 4-digit PIN. No email address needed.',
-      '<dl class="access"><div><dt>Access code</dt><dd>' + (st.code ? esc(st.code) : 'Saving…') + '</dd></div><div><dt>PIN</dt><dd>' + (p ? (shown ? esc(p) : '••••') : 'Hidden') + '</dd></div></dl>' +
-      '<div class="actions">' + (p ? '<button type="button" class="btn small ghost" data-act="pin-show" data-sid="' + sid + '" aria-pressed="' + shown + '">' + (shown ? 'Hide PIN' : 'Show PIN') + '</button>' : '') +
-        '<button type="button" class="btn small ghost" data-act="pin-reset" data-sid="' + sid + '">' + (p ? 'Reset PIN' : 'Make a new PIN') + '</button></div>' +
-      '<p class="hint">' + (p ? 'Write this PIN down and give it to ' + fn + '. For safety, ChoiceLabs keeps PINs scrambled, so once you close ChoiceLabs it can’t show this one again. You can always make a new one.'
-        : 'For safety, ChoiceLabs keeps PINs scrambled and can’t show an old one. Make a new PIN to see it; the old one stops working.') + '</p>' +
-      (st.code ? '<p class="hint">Sign-in link for ' + fn + ': <span class="mono">' + esc(link) + '</span><br>It opens the sign-in page with the code filled in; ' + fn + ' still types the PIN.</p>' : ''),
-      !!p);
+  // Demo invitations use a five-character code and name. Account codes need a separate PIN.
+  function studentAccessCard(st, fn) {
+    const demo = MODE === 'demo' && HAS_DB && !joinedDemo();
+    if (PEEK || joinedDemo() || (MODE !== 'adult' && !demo && !ACCESS)) return '';
+    const code = demo ? famCode(st) : st.code;
+    const sid = esc(st.id);
+    const title = '<p class="eyebrow">' + (demo ? 'Demo play code' : 'Student access code') + '</p>';
+    if (!code) return '<section class="student-access" id="famPanel">' + title +
+      (demo && classCodes['?f'+st.id] === 'failed' ?
+        '<p>Couldn’t create a code. <button class="linklike" data-act="retry-invite" data-sid="'+sid+'">Try again</button></p>' :
+        '<p role="status">Getting the code…</p>') + '</section>';
+    const link = joinLink(code);
+    const pin = MODE === 'adult' ? freshPins[st.id] : st.pin;
+    const shown = !!pin && showPin === st.id;
+    const pinControls = demo ? '' :
+      '<div class="invite-pin">' +
+        (pin ? '<strong>PIN &nbsp;'+(shown ? esc(pin) : '••••')+'</strong><button type="button" class="linklike" data-act="pin-show" data-sid="'+sid+'" aria-pressed="'+shown+'">'+(shown?'Hide PIN':'Show PIN')+'</button>' : '') +
+        '<button type="button" class="linklike" data-act="pin-reset" data-sid="'+sid+'">'+(pin?'Reset PIN':'Make a new PIN')+'</button></div>' +
+        '<p class="hint">'+(pin ? 'Save the PIN before closing ChoiceLabs and give it separately. The link only includes the code.' : 'If you forgot the PIN, make a new one. The previous PIN will stop working.')+'</p>';
+    return '<section class="student-access" id="famPanel">' + title +
+      '<div class="invite-tools"><strong class="play-code">'+esc(code)+'</strong>' +
+        '<button class="btn small primary" type="button" data-act="copy-invite" data-copy="'+esc(code)+'">Copy code</button>' +
+        '<button class="btn small ghost" type="button" data-act="copy-invite" data-copy="'+esc(link)+'">Copy sign-in link</button></div>' +
+      '<p class="invite-feedback" role="status"></p>' +
+      '<p>Send '+fn+' the link, or choose <strong>I have a code</strong> at '+esc(siteHost())+' and enter this code with '+(demo?'a first name.':'the 4-digit PIN.')+'</p>' +
+      pinControls +
+      '<details class="invite-qr"><summary>Show QR code</summary>'+CRQR.svg(link,{label:'Student sign-in QR code'})+'</details></section>';
   }
-  /* parents and teachers: log in or create an account */
+  async function copyInvite(button) {
+    const feedback=button.closest('.student-access').querySelector('.invite-feedback');
+    try {
+      await navigator.clipboard.writeText(button.dataset.copy);
+      feedback.textContent=button.dataset.copy.includes('#/') ? 'Sign-in link copied.' : 'Code copied.';
+    } catch {
+      const field=document.createElement('input');
+      field.readOnly=true;
+      field.value=button.dataset.copy;
+      field.setAttribute('aria-label','Select and copy');
+      feedback.replaceChildren('Select and copy this text:', field);
+      field.focus(); field.select();
+    }
+  }
+
   function viewAccount(kind, role) {
     var up = kind === 'signup', who = role === 'teacher' ? 'teacher' : role === 'parent' ? 'parent' : '';
     var help = MAIL ? ' <a href="#/forgot">Reset it by email</a>.'
@@ -2251,8 +2273,8 @@
     var ae = document.activeElement, r = route();
     var p = document.getElementById('joinPanel'), g = r.name === 'teacher' && r.a === 'g' && group(r.b);
     if (p && g && !(ae && p.contains(ae))) { p.outerHTML = codePanel(g); return; }
-    var fp = document.getElementById('famPanel'), st = r.name === 'parent' && r.a && student(r.a);
-    if (fp && st && !(ae && fp.contains(ae))) { fp.outerHTML = famFold(st, esc(first(st.name))); return; }
+    var fp = document.getElementById('famPanel'), st = student(r.name === 'parent' ? r.a : r.b);
+    if (fp && st && !(ae && fp.contains(ae))) { fp.outerHTML = studentAccessCard(st, esc(first(st.name))); return; }
     softRender();
   }
 
@@ -2273,18 +2295,12 @@
       classCodes[k] = 1;
       api('POST', '/api/demo/classes', Object.assign({ want: st.fam || '' }, famSet(st))).then(function (j) {
         var ss = student(sid);
+        if (ss !== st) { delete classCodes[k]; return; }
         if (j.status === 200 && j.code && ss) { ss.fam = j.code; ss.famToken = j.token; delete classCodes[k]; save(); codeReady(); return; }
-        setTimeout(function () { delete classCodes[k]; }, 5000);
-      }, function () { setTimeout(function () { delete classCodes[k]; }, 5000); });
+        classCodes[k]='failed'; codeReady();
+      }, function () { classCodes[k]='failed'; codeReady(); });
     }
     return '';
-  }
-  function famFold(st, fn) {
-    var c = famCode(st);
-    return '<div id="famPanel">' + fold('famcode', fn + '’s own code', 'For practicing on ' + fn + '’s own phone, tablet or computer. What ' + fn + ' practices there shows up here.',
-      (c ? codeBoxes(c) : '<p class="join-code is-wait">Making ' + fn + '’s code…</p>') +
-      '<ol class="join-steps"><li>On ' + fn + '’s device, go to <strong>' + esc(siteHost()) + '</strong></li><li>Tap <strong>I have a code</strong></li><li>Type <strong>' + (c || 'the code') + '</strong> and ' + fn + '’s first name</li></ol>' +
-      (c ? '<div class="join-qr">' + CRQR.svg(joinLink(c), { label: 'QR code for ' + fn + '’s code' }) + '<p>Or scan it on ' + fn + '’s device</p></div>' : ''), true) + '</div>';
   }
   /* what a child practiced on their own device: theirs wins when it has more tries, or the same tries and is newer */
   function mergeFam(st, list) {
@@ -2408,7 +2424,7 @@
   }
   function pollClass(r) {
     clearTimeout(pollTimer); pollTimer = 0;
-    if (!PEEK && MODE === 'demo' && HAS_DB && !joinedDemo() && r.name === 'parent') { famPoll(); return; }
+    if (!PEEK && MODE === 'demo' && HAS_DB && !joinedDemo() && (r.name === 'parent' || (r.name === 'teacher' && r.a === 's'))) { famPoll(); return; }
     const studentDashboard=MODE==='student' && r.name==='student' && (!r.a || r.a==='runner');
     if (!studentDashboard && (PEEK || r.name !== 'teacher' || (r.a !== 'g' && r.a !== 'board'))) return;
     if (MODE === 'demo') { demoPoll(r); return; }
@@ -2827,9 +2843,12 @@
         pendingAssign = true;
         go(el.getAttribute('href'));
         break;
+      case 'copy-invite': copyInvite(el); break;
+      case 'retry-invite':
+        delete classCodes['?f'+el.dataset.sid];render(true);break;
       case 'pin-show':
         showPin = showPin === el.getAttribute('data-sid') ? null : el.getAttribute('data-sid');
-        folds.access = true; render(true);
+        render(true);
         break;
       case 'pin-reset':
         var ps = student(el.getAttribute('data-sid'));
@@ -2839,10 +2858,10 @@
           body: 'The old PIN stops working straight away. ' + first(ps.name) + ' will need the new one to open their practice.',
           ok: 'Reset PIN',
           then: function () {
-            if (MODE !== 'adult') { ps.pin = newPin(); showPin = ps.id; save(); folds.access = true; render(true); return; }
+            if (MODE !== 'adult') { ps.pin = newPin(); showPin = ps.id; save(); render(true); return; }
             api('POST', '/api/students/' + encodeURIComponent(ps.id) + '/pin', {}).then(function (j) {
               if (j.status !== 200) { syncNote('error', j.error); return; }
-              freshPins[ps.id] = j.pin; showPin = ps.id; folds.access = true; render(true);
+              freshPins[ps.id] = j.pin; showPin = ps.id; render(true);
             }, function () { syncNote('offline'); });
           }
         });
@@ -3022,10 +3041,9 @@
     if (e.target.id === 'codeIn') {
       /* the code page asks for a first name (class code) or a PIN (a student's own code) as soon as it can tell which */
       joinCode = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-      var ck = codeKind(joinCode), nb = document.getElementById('nameBox'), pb = document.getElementById('pinBox'), gb = document.getElementById('codeGo');
+      var ck = codeKind(joinCode), nb = document.getElementById('nameBox'), pb = document.getElementById('pinBox');
       if (nb) nb.hidden = ck !== 'class';
       if (pb) pb.hidden = ck !== 'pin';
-      if (gb) gb.innerHTML = (ck === 'pin' ? 'Open my practice ' : 'Join my class ') + ICON.arrow;
       return;
     }
     if (e.target.id === 'libFind') { libFind = e.target.value.slice(0, 60); var lf = document.getElementById('libFound'); if (lf) lf.innerHTML = libFound(); return; }
@@ -3042,7 +3060,7 @@
       if (!ck) { document.getElementById('signInMsg').textContent = 'Check your code: a class code has 5 letters and numbers, and a code just for you has 6.'; f.elements.code.focus(); return; }
       if (ck === 'class') { classJoin(f, f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, '')); return; }
     }
-    if (f.id === 'signInForm' && (MODE === 'guest' || MODE === 'adult')) { studentLogin(f); return; }
+    if (f.id === 'signInForm' && HAS_DB) { studentLogin(f); return; }
     if (f.id === 'loginForm' || f.id === 'signupForm') { adultLogin(f); return; }
     if (f.id === 'signInForm') {
       var code = f.elements.code.value.toUpperCase().replace(/[^A-Z0-9]/g, ''), pin = f.elements.pin.value.trim();
