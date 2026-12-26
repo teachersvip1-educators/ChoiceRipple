@@ -1,38 +1,130 @@
 ﻿window.CRRunner = (() => {
-  // Unlock audio inside the start gesture, before loading the 3D module on iOS.
+  // Start media directly from a user gesture, before loading the course.
   function effects(){
-    let ctx,enabled=true;
-    const key='choiceLab.gameSound';
+    const key='choiceLab.runnerSound';
+    let enabled=true, running=false, blocked=false, closed=false, button, test;
+    let ctx,master,previousSession;
     try{enabled=localStorage.getItem(key)!=='off';}catch{}
-    function cue(from,to,duration=.12,volume=.045){
-      if(!enabled)return;
-      try{
-        ctx ||= new (window.AudioContext||window.webkitAudioContext)();
-        if(ctx.state!=='running')ctx.resume().catch(()=>{});
-        const t=ctx.currentTime, tone=ctx.createOscillator(), gain=ctx.createGain();
-        tone.type='triangle';
-        tone.frequency.setValueAtTime(from,t);
-        tone.frequency.exponentialRampToValueAtTime(to,t+duration);
-        gain.gain.setValueAtTime(0,t);
-        gain.gain.linearRampToValueAtTime(volume,t+.008);
-        gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
-        tone.connect(gain).connect(ctx.destination);
-        tone.start(t);tone.stop(t+duration);
-      }catch{} // Continue silently on devices without Web Audio.
+    const media=new Audio('/audio/rush-test.wav');
+    const steps=new Audio('/audio/rush-steps.wav');
+    steps.loop=true;
+    // Some WebKit builds pause the loop when another media element starts.
+    media.onended=()=>{
+      if(enabled && running && !closed && steps.paused && !document.hidden)play(steps);
+    };
+    steps.preservesPitch=false;
+    function label(){
+      if(!button)return;
+      const on=enabled&&!blocked;
+      const menu=button.classList.contains('sound-switch');
+      button.textContent=(on?'🔊':'🔇')+(menu?(blocked?' Retry sound':on?' Sound on':' Sound off'):'');
+      button.setAttribute('aria-label',blocked?'Retry sound':on?'Mute sound':'Enable sound');
+      button.setAttribute('aria-pressed',String(on));
+      if(test)test.textContent=blocked?'Tap to retry':'Test sound';
     }
-    function bind(button){
-      function label(){
-        button.textContent=enabled?'🔊':'🔇';
-        button.setAttribute('aria-label',enabled?'Mute sound':'Enable sound');
+    function playback(){
+      try{
+        if(navigator.audioSession){
+          previousSession ??= navigator.audioSession.type;
+          navigator.audioSession.type='playback';
+        }
+      }catch{}
+    }
+    function restore(){
+      try{if(previousSession!=null)navigator.audioSession.type=previousSession;}catch{}
+      previousSession=undefined;
+    }
+    function play(el){
+      el.play()?.then(()=>{
+        if(!closed && enabled){blocked=false;label();}
+      }).catch(error=>{
+        if(closed || !enabled || error.name==='AbortError')return;
+        if(el===media || ctx?.state!=='running'){blocked=true;label();}
+      });
+    }
+    function nativeCue(name){
+      const path='/audio/rush-'+name+'.wav';
+      if(media.getAttribute('src')!==path)media.src=path;
+      else media.currentTime=0;
+      play(media);
+    }
+    function unlock(){
+      if(!enabled || closed)return;
+      playback();
+      try{
+        if(!ctx){
+          ctx=new (window.AudioContext||window.webkitAudioContext)();
+          master=ctx.createGain();
+          master.connect(ctx.destination);
+        }
+        master.gain.value=1;
+        if(ctx.state!=='running')ctx.resume().catch(()=>{});
+      }catch{} // The media elements work independently of Web Audio.
+    }
+    function start(){
+      running=true;
+      if(!enabled)return;
+      unlock();
+      nativeCue('test');
+      play(steps);
+    }
+    function pause(){
+      running=false;
+      steps.pause();media.pause();
+      if(master)master.gain.value=0;
+      restore();
+    }
+    function cue(from,to,duration=.16){
+      if(!enabled||closed)return;
+      if(ctx?.state!=='running'||!master){
+        nativeCue(to<130 && duration>.3?'end':to<230?'move':from>=840?'coin':from===240?'jump':'test');
+        return;
+      }
+      const t=ctx.currentTime,tone=ctx.createOscillator(),gain=ctx.createGain();
+      tone.type='triangle';
+      tone.frequency.setValueAtTime(Math.max(275,from),t);
+      tone.frequency.exponentialRampToValueAtTime(Math.max(170,to),t+duration);
+      gain.gain.setValueAtTime(0,t);
+      gain.gain.linearRampToValueAtTime(.28,t+.008);
+      gain.gain.linearRampToValueAtTime(.15,t+duration*.45);
+      gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      tone.connect(gain).connect(master);
+      tone.start(t);tone.stop(t+duration);
+    }
+    function set(on){
+      enabled=on;blocked=false;
+      try{localStorage.setItem(key,on?'on':'off');}catch{}
+      if(on){
+        unlock();nativeCue('test');
+        if(running)play(steps);
+      }else{
+        media.pause();steps.pause();
+        if(master)master.gain.value=0;
+        restore();
       }
       label();
-      button.onclick=()=>{
-        enabled=!enabled;
-        try{localStorage.setItem(key,enabled?'on':'off');}catch{}
-        label();cue(460,830);
-      };
     }
-    return {cue,bind,close:()=>ctx?.close()};
+    function bind(control,preview){
+      button=control;test=preview;label();
+      button.onclick=()=>set(blocked||!enabled);
+      if(test)test.onclick=()=>set(true);
+    }
+    function pace(speed,airborne){
+      if(!enabled||!running)return;
+      const rate=Math.round((1+(speed-11)*.025)*10)/10;
+      if(Math.abs(steps.playbackRate-rate)>.01)steps.playbackRate=rate;
+      if(steps.muted!==airborne){
+        steps.muted=airborne;
+        if(!airborne && steps.paused && media.paused && !document.hidden)play(steps);
+      }
+    }
+    function end(){
+      pause();
+      if(enabled)nativeCue('end');
+    }
+    return {cue,bind,start,pause,pace,end,unlock,close(){
+      closed=true;pause();ctx?.close().catch(()=>{});
+    }};
   }
   const items=['Nova runner','Sunset outfit','Glide board'];
   const prices=[20,45,80];
@@ -163,12 +255,14 @@
         <div class="stats">${result?`<strong>${result.distance} m<small>Distance</small></strong><strong>★ ${result.reward}<small>Credits</small></strong><strong>${result.correct}<small>Better choices</small></strong>`:
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
         <p>${result?result.hops+(result.hops===1?' jump · ':' jumps · '):''}Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
+        <div class="rush-audio"><button class="sound-switch"></button><button class="sound-test">Test sound</button></div>
         <button class="launch">${left?(result?'Play again':'Start run'):'Back to practice'}</button>
         <p>${reason || 'Swipe left or right to change lanes. Swipe up to jump. Best score · '+Number(data.high||0).toLocaleString()}</p>
         <small>★ ${total} Courage Credits · ${next?(next-total)+' to next unlock':'All unlocked'}</small>
         <progress value="${total}" max="${next||80}"></progress>
         <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${total<prices[i]?'disabled':''} aria-pressed="${!!gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${total<prices[i]?'★ '+prices[i]:gear[i]?'✓ On':'Equip'}</small></button>`).join('')}</div>
         </article>`;
+      sound.bind(root.querySelector('.sound-switch'),root.querySelector('.sound-test'));
       root.querySelector('.exit').onclick=close;
       root.querySelector('.launch').onclick=left?start:close;
       root.querySelectorAll('[data-item]').forEach(b=>b.onclick=()=>{
@@ -178,7 +272,7 @@
     }
     async function start(){
       if(starting)return;
-      starting=true;cue(270,720,.25);
+      starting=true;sound.start();
       try{
         const startButton=root.querySelector('.launch');
         startButton.disabled=true;
@@ -189,7 +283,7 @@
         ]);
         if(!root.open)return;
         const r=read();
-        if(!r.left)return menu();
+        if(!r.left){sound.pause();return menu();}
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
           <div class="prompt"></div><div class="route"><small></small><progress max="400" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
         try{world=course(root,r.data.gear||[]);}
@@ -199,7 +293,7 @@
         }
         play(r);
       }catch(error){
-        console.error(error);world?.dispose();menu();
+        console.error(error);sound.pause();world?.dispose();menu();
         root.querySelector('p').textContent='Could not start the course. Tap Start run to retry.';
       }finally{starting=false;}
     }
@@ -266,6 +360,7 @@
       const pause=root.querySelector('[aria-label="Pause"]');
       function toggle(){
         paused=!paused;last=0;
+        if(paused)sound.pause();else sound.start();
         pause.textContent=paused?'▶':'Ⅱ';
         pause.setAttribute('aria-label',paused?'Resume':'Pause');
         if(paused){
@@ -295,6 +390,7 @@
       }
       root.onpointerdown=e=>{
         if(paused || !e.isPrimary || e.button!==0 || e.target.closest('button,article'))return;
+        sound.unlock();
         touch={id:e.pointerId,x:e.clientX,y:e.clientY};
         root.setPointerCapture?.(e.pointerId);
       };
@@ -311,7 +407,7 @@
       function reward(){return Math.min(3,Math.floor(collected/3));}
       function finish(message,review){
         stop();
-        cue(350,105,.45);
+        sound.end();
         const distance=Math.floor(d);
         const recent=[{at:new Date().toISOString(),distance,correct,hops,review,topics:[...gates]},...(data.recent||[])].slice(0,5);
         write({high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
@@ -331,6 +427,7 @@
           d=event.at-4;
           if(!event.waiting){event.waiting=true;cheer('Swipe left or right');}
         }
+        sound.pace(speed(),y>.08 || (event.waiting && !lane));
         const stage=Math.floor(d/400);
         if(stage!==zone){
           zone=stage;

@@ -75,3 +75,6 @@
 .run-card .rush-cover{width:100%;height:auto;max-height:165px}
 .run-card>.btn{display:flex;width:100%;justify-content:center}
 }
+.runner .rush-audio{display:flex;justify-content:center;gap:10px;margin:10px auto 14px}
+.runner .rush-audio button{padding:8px 15px;font-size:14px;min-height:42px;color:#fff;background:#33375e}
+.runner .rush-audio [aria-pressed=true]{border-color:#baf379;color:#cbff97}
