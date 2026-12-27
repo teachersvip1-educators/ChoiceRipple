@@ -1515,22 +1515,36 @@
   }
   function runnerState(st) {
     const p = prog(st.id), data = p._runner || {};
-    const scenario=data.pass && D.scenario(data.pass);
-    const ready=!openOne(st.id) && scenario && isDone(st.id,scenario.id) && p[scenario.id].tries.at(-1)?.note;
+    const saved=data.checkpoint;
+    let resume;
+    try{
+      if(saved?.token && !data.pass)resume=JSON.parse(sessionStorage.getItem('rush:'+saved.token));
+    }catch{}
+    // Earlier clients could spend a run without rendering or saving a result.
+    // Only the newest completed reflection can qualify, never an ended run.
+    let id=data.pass || (resume && saved.id);
+    if(!id && !('checkpoint' in data) && !data.review && !openOne(st.id)){
+      const last=data.recent?.[0]?.at || '';
+      id=Object.keys(p).filter(k=>p[k]?.finishedAt>last && p[k]?.tries?.at(-1)?.note && D.scenario(k))
+        .sort((a,b)=>p[b].finishedAt.localeCompare(p[a].finishedAt))[0];
+    }
+    const scenario=id && D.scenario(id);
+    const ready=scenario && isDone(st.id,scenario.id) && p[scenario.id].tries.at(-1)?.note;
     const review=data.review && D.scenario(data.review);
     const reason=st.runLimit===0?'Runner is turned off.':review?'Finish your review and reflection.':
       !ready?'Finish a scenario and reflection for one run.':'';
     const target=st.runLimit!==0 && reason && (openOne(st.id) || queue(st.id)[0]);
-    return {data,target,pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
+    return {data,resume,target,pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
   }
-  function runnerCard(st) {
+  function runnerCard(st, compact=false) {
     const r = runnerState(st);
+    if(compact && r.left)return '<section class="run-card quick-run"><img src="/img/campus-rush.png" alt=""><div><small>Optional · 1 run</small><h2>Campus Rush</h2><button class="btn" id="runOpen"><span aria-hidden="true">▶</span> '+(r.resume?'Resume run':'Play game')+'</button></div></section>';
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
       '</small><h2>Campus Rush' + (r.left ? ' unlocked!' : '') + '</h2>' +
-      (r.reason || '1 run · ' + esc(r.pool[0].title)) +
+      (r.reason || (r.resume?'Run in progress · ':'1 run · ') + esc(r.pool[0].title)) +
       '</div>' + (r.target ? '<a class="btn sun" href="#/practice/' + esc(r.target) + '">' +
         (r.data.review ? 'Start review' : 'Continue practice') + '</a>' :
-        '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Play Campus Rush') + '</button>') +
+        '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : r.resume?'>Resume run':'>Play Campus Rush') + '</button>') +
         (!r.left && st.runLimit!==0?'<button class="btn small ghost" id="gearShop">Runner shop</button>':'') + '</section>';
   }
   function runnerReport(st) {
@@ -1550,13 +1564,13 @@
     student(e.target.dataset.sid).runLimit = Number(e.target.value);
     save();
   });
-  async function claimRun(sid,id){
+  async function claimRun(sid,id,token){
     if(!live() || PEEK)return;
     const finishedAt=rec(sid,id)?.finishedAt;
     flush();
     for(let i=0;i<100 && sync.busy;i++)await new Promise(resolve=>setTimeout(resolve,50));
     if(sync.busy || sync.timer)throw Error('Still saving');
-    const result=await api('POST','/api/runner/start',{sid,id,finishedAt});
+    const result=await api('POST','/api/runner/start',{sid,id,finishedAt,token});
     if(result.status===409){
       const current=await api('GET','/api/state');
       if(current.status===200)state=fromServer(current);
@@ -1572,7 +1586,7 @@
       const p = prog(st.id);
       if (patch.review && !assignEntry(st.id,patch.review)) patch.extraReview=patch.review;
       p._runner = Object.assign({}, p._runner, patch);
-      if (patch.count) played=true;
+      if (patch.count || patch.recent) played=true;
       save();
       if(live())flush();
     }, () => {
@@ -1580,7 +1594,7 @@
       play=null;
       const next=openOne(st.id)||queue(st.id)[0];
       go(next?'#/practice/'+next:'#/student');
-    }, id=>claimRun(st.id,id));
+    }, (id,token)=>claimRun(st.id,id,token));
   });
   function viewStudent() {
     var st = activeStudent();
@@ -1937,6 +1951,24 @@
     var best = c.kind === 'strong' ? c : s.choices.filter(function (x) { return x.kind === 'strong'; })[0] || c;
     var cap = best === c ? 'What your choice can lead to' : 'Next time you could: ' + esc(best.label);
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
+    if(mode==='practice'){
+      const st=activeStudent();
+      return '<div class="page play complete receipt kind-'+c.kind+'">'+
+        '<header class="cmp-head"><p'+rd('complete')+'>'+esc(s.title)+' · 5/5</p><h1 class="step-title" id="completeTitle" tabindex="-1"'+rd('complete')+'>'+ICON.burst+' Practice complete!</h1></header>'+
+        '<div class="receipt-stack"><section class="reward-strip"><h2'+rd('complete')+'><span aria-hidden="true">★</span> '+(play.first?'+':'')+CREDIT+' Courage Credits</h2>'+
+        '<p>'+(play.first?'Earned for your reflection.':'Already earned on your first try.')+' <b>Balance '+w.total+'</b></p>'+
+        '<p>'+(hit?'Badge earned · '+ms.badge:ms.next?earned+' / '+ms.next[0]+' to <b>'+ms.next[1]+'</b>':'All badges earned')+'</p>'+
+        '<progress aria-label="Badge progress" max="'+(ms.next?.[0]||earned)+'" value="'+earned+'"></progress></section>'+
+        (st.runLimit===0?'':runnerCard(st,true))+'</div>'+
+        '<section class="reflection-strip"><div><h2>Your reflection</h2>'+speakBtn('complete','Listen')+'</div>'+
+        '<p'+rd('complete')+'>You chose <b>'+esc(c.label)+'</b></p>'+
+        (w.value?'<p'+rd('complete')+'>What mattered · <b>'+esc(w.value)+'</b></p>':'')+
+        '<details><summary>Read your reflection</summary><p>'+esc(w.note)+'</p></details>'+
+        '<details><summary>See possible outcome</summary><p'+rd('complete')+'>'+w.sum+' '+(c.kind==='strong'?'':D.kind[c.kind].nextLabel+' '+said(c.next)+' ')+said(c.close)+'</p>'+
+        (s.verse?verseLink(s):'')+'<figure class="cmp-fig"><span class="art art-hero">'+A.effectPic(s,best,lookNow,'Possible outcome')+'</span><figcaption>'+cap+'</figcaption></figure></details>'+
+        '<p id="voiceStatus" class="voice-status" role="status"></p></section>'+
+        achievements(st)+'<div class="receipt-actions"><a class="btn primary" href="'+nx.href+'">'+nx.label+' '+ICON.arrow+'</a>'+away+'</div></div>';
+    }
     return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
       '<header class="cmp-head"><p class="eyebrow">' + esc(s.title) + '</p><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
       (mode === 'practice' ? runnerCard(activeStudent()) + achievements(activeStudent()) : '<p class="hint">Previews don’t unlock runs. <a href="#/student">Go to student practice</a></p>') +
@@ -1966,7 +1998,7 @@
     if (play.mode === 'practice') {
       var st = activeStudent(), p = prog(st.id), r = p[s.id] || (p[s.id] = { tries: [], open: true });
       // Starting another decision gives up any unused run.
-      if(p._runner)delete p._runner.pass;
+      if(p._runner){p._runner.pass=null;p._runner.checkpoint=null;}
       r.tries.push({ c: play.sel, at: new Date().toISOString() });
       save();
       if (live()) flush();
@@ -1990,7 +2022,7 @@
       delete r.open;
       r.finishedAt = new Date().toISOString();
       const runner = prog(st.id)._runner ||= {};
-      runner.pass=play.id;
+      runner.pass=play.id;delete runner.checkpoint;
       r.tries.at(-1).reflectedAt=r.finishedAt;
       if (runner?.review === play.id) { delete runner.review; delete runner.extraReview; }
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
@@ -2030,7 +2062,7 @@
   function viewParent() {
     var kids = family(), ja = justAdded && student(justAdded), jn = ja ? esc(first(ja.name)) : '';
     var addForm = planLock() ? lockedAdd('panel add', 'h2') : '<form class="panel add' + (kids.length ? '' : ' first-add') + '" id="addStudentForm"><h2>' + (kids.length ? 'Add a student' : 'Add your child to get started') + '</h2><p class="hint">' +
-        (kids.length ? 'Creates a profile for your student.' : 'Type their name and pick how they read. Then tap “Start” and hand them the device.') +
+        (kids.length ? 'Creates a profile for your student.' : 'Type their name and pick how they read. Then choose which practices to assign.') +
         ' The grade level sets the reading level, wording, choices and reflection questions of every practice. The voice is the one that reads to them. You can change both later on their profile; they make their own character.</p>' +
         '<div class="add-grid"><label class="field"><span>First and last name</span><input name="name" maxlength="40" required autocomplete="off" placeholder="e.g. Sam Rivera"></label>' +
         '<label class="field"><span>Grade level</span><select name="level">' + levelOptions('middle') + '</select></label></div>' +
@@ -2038,7 +2070,7 @@
         '<div class="actions"><button class="btn primary" type="submit">Add ' + (kids.length ? 'student' : 'my child') + '</button></div></form>';
     return '<div class="page">' +
       '<div class="ptop">' + backBtn('#/') + '<a class="btn small ghost" href="#/library">Browse the full library</a></div>' +
-      '<section class="phead"><p class="eyebrow">Parent view</p><h1>' + (kids.length ? 'Your students' : 'Welcome') + '</h1><p class="lede">' + (kids.length ? 'Tap “Start” to practice on this device, assign practice, or open a profile to see what they’ve practiced, what they chose, and what they wrote.' : 'Add your child, then start their first practice right here on this device.') + '</p></section>' +
+      '<section class="phead"><p class="eyebrow">Parent view</p><h1>' + (kids.length ? 'Your students' : 'Welcome') + '</h1><p class="lede">' + (kids.length ? 'Tap “Start” to practice on this device, assign practice, or open a profile to see what they’ve practiced, what they chose, and what they wrote.' : 'Add your child, then choose their first practice.') + '</p></section>' +
       (planLock() ? planPanel('add students, assign Labs and see their progress') : '') +
       (ja ? '<section class="panel ready">' + avatar(ja, 'xl') + '<div class="ready-main"><h2>' + jn + ' is ready to practice</h2>' +
         '<p>' + (assignedTo(ja.id).length ? 'We added ' + plural(assignedTo(ja.id).length, 'starter practice') + '. You can change them any time on ' + jn + '’s profile.' : 'Assign a practice on ' + jn + '’s profile, then start.') + '</p>' +
@@ -2162,6 +2194,7 @@
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
         voiceField('setVoice', st.voice, ' data-sid="' + sid + '"') +
         '<p class="hint">' + fn + ' can’t change the grade level or the voice.</p>') +
+      (ctx.role==='parent' && !joinedDemo() ? '<section class="panel profile-remove"><button class="btn danger" data-act="remove-profile" data-sid="'+esc(sid)+'">Remove profile</button></section>' : '') +
     '</div>';
   }
 
@@ -2364,7 +2397,11 @@
       classCodes[k] = 1;
       api('POST', '/api/demo/classes', Object.assign({ want: st.fam || '' }, famSet(st))).then(function (j) {
         var ss = student(sid);
-        if (ss !== st) { delete classCodes[k]; return; }
+        if (ss !== st) {
+          delete classCodes[k];
+          if(!ss && j.code && j.token)api('POST','/api/demo/classes/'+encodeURIComponent(j.code)+'/remove-family',{token:j.token}).catch(()=>{});
+          return;
+        }
         if (j.status === 200 && j.code && ss) { ss.fam = j.code; ss.famToken = j.token; delete classCodes[k]; save(); codeReady(); return; }
         classCodes[k]='failed'; codeReady();
       }, function () { classCodes[k]='failed'; codeReady(); });
@@ -2977,6 +3014,25 @@
           }
         });
         break;
+      case 'remove-profile': {
+        const id=el.dataset.sid, child=student(id);
+        if(!child || !state.family.includes(id) || MODE==='student' || PEEK || joinedDemo())break;
+        ask({title:'Remove '+child.name+'?',body:'This permanently deletes this profile, assignments, reflections, credits and progress. It also removes the student from your classes and cancels their access code. This cannot be undone.',ok:'Delete profile',then:async()=>{
+          if(student(id)!==child)return;
+          if(MODE==='demo' && child.famToken){
+            const result=await api('POST','/api/demo/classes/'+encodeURIComponent(child.fam)+'/remove-family',{token:child.famToken}).catch(()=>null);
+            if(!result?.ok){alert('Could not remove the demo code. Please reconnect and try again.');return;}
+          }
+          state.students=state.students.filter(s=>s.id!==id);
+          state.family=state.family.filter(sid=>sid!==id);
+          state.groups.forEach(g=>{g.students=g.students.filter(sid=>sid!==id);});
+          delete state.progress[id];delete state.assigned[id];delete freshPins[id];
+          if(state.active===id){state.active=null;play=null;sessionDone=[];}
+          justAdded=null;showPin=null;pendingAssign=null;
+          save();if(live())flush();go('#/parent');
+        }});
+        break;
+      }
       case 'buy-color': {
         const st=activeStudent(),i=Number(el.dataset.color);
         const [field,value,name,cost]=colors[i];
@@ -3176,8 +3232,7 @@
       var nm = f.elements.name.value.trim(); if (!nm) { f.elements.name.focus(); return; }
       var id = newStudent(nm, f.elements.level.value, f.elements.voice.value);
       state.family.push(id);
-      /* two starter practices, so "Start" has something to open straight away */
-      if (!assignedTo(id).length) D.featured.forEach(function (x) { if (D.scenario(x)) addAssign(state, id, x, 'parent'); });
+      state.assigned[id]=[];
       justAdded = id;
       save(); go('#/parent'); return;
     }

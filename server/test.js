@@ -157,6 +157,16 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.status===409,'a run must use the scenario just completed');
     const starts=await Promise.all([1,2].map(()=>kid('POST','/api/runner/start',ticket)));
     ok(starts.map(r=>r.status).sort().join(',')==='200,409','a reflection can only start one run across two tabs');
+    const interrupted={joke:{...prog.joke,finishedAt:ticket.finishedAt},_runner:{pass:null,count:1}};
+    await kid('PUT','/api/me',{progress:interrupted});
+    r=await kid('POST','/api/runner/start',{...ticket,token:'tab'});
+    ok(r.status===200,'an older run with no result can recover the reflection');
+    r=await kid('POST','/api/runner/start',{...ticket,token:'other'});
+    ok(r.status===409,'the interrupted run can only be claimed once');
+    interrupted._runner.recent=[{at:ticket.finishedAt}];
+    await kid('PUT','/api/me',{progress:interrupted});
+    r=await kid('POST','/api/runner/start',ticket);
+    ok(r.status===409,'an ended run cannot be claimed as an interrupted run');
     r = await parent('GET', '/api/state');
     ok(r.json.progress.s1.joke.value === 'Courage' && r.json.doc.students[0].name === 'Kiddo' && r.json.version === 3, 'the parent sees the student’s progress and new name');
 
@@ -327,7 +337,7 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.status === 200 && r.json.role === 'teacher' && r.json.gid === 'g1', 'a new teacher is sent straight to their first class');
     r = await teach('GET', '/api/state');
     const tg = (r.json.doc.groups || [])[0];
-    ok(tg && tg.id === 'g1' && tg.kind === 'Class' && tg.assigned.indexOf('joke') >= 0 && tg.assigned.indexOf('newschool') >= 0, 'the first class is made for them, with the two starter practices');
+    ok(tg && tg.id === 'g1' && tg.kind === 'Class' && tg.assigned.length===0 && tg.optional.length===0, 'a new class starts with no automatic assignments');
     r = await teach('POST', '/api/classes/g1/code');
     const cCode = r.json && r.json.code;
     ok(r.status === 200 && /^[A-Z2-9]{5}$/.test(cCode), 'the class has a 5-letter class code (' + cCode + ')');

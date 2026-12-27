@@ -312,7 +312,7 @@
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
         <p>${result?result.hops+(result.hops===1?' jump · ':' jumps · '):''}Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
         <div class="rush-audio"><button class="sound-switch"></button><button class="sound-test">Test sound</button></div>
-        <button class="launch">${left?'Start run':data.review?'Review this scenario':'Back to practice'}</button>
+        <button class="launch">${left?(data.checkpoint?'Resume run':'Start run'):data.review?'Review this scenario':'Back to practice'}</button>
         <p>${reason || 'Swipe left or right to change lanes. Swipe up, press ↑ or Space to jump. Best score · '+Number(data.high||0).toLocaleString()}</p>
         <small>★ ${total} available · 20 per new scenario · up to 3 per run</small>
         <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${!owned[i] && total<prices[i]?'disabled':''} aria-pressed="${gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${owned[i]?(gear[i]?'✓ On':'Equip'):'Buy ★ '+prices[i]}</small></button>`).join('')}</div>
@@ -349,19 +349,32 @@
         if(!r.left){sound.pause();return menu();}
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
           <div class="prompt"></div><div class="route"><small></small><progress max="160" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
-        try{world=course(root,items.map((_,i)=>r.data.paid?.['gear'+i] && r.data.gear?.[i]));}
+        const gear=items.map((_,i)=>r.data.paid?.['gear'+i] && r.data.gear?.[i]);
+        // Exercise the actual renderer before consuming a reflection.
+        const probe={type:'jump',object:'hurdle',lanes:[],coins:[]};
+        const prepare=()=>{
+          world.zone(0,'Day');
+          world.draw(0,0,0,probe,0,0);
+          const canvas=root.querySelector('canvas');
+          if(!canvas?.width || !canvas.height)throw Error('Course not visible');
+        };
+        try{world=(r.resume?canvasCourse:course)(root,gear);prepare();}
         catch{
+          try{world?.dispose();}catch{}
           root.querySelector('canvas')?.remove();
-          world=canvasCourse(root,items.map((_,i)=>r.data.paid?.['gear'+i] && r.data.gear?.[i]));
+          world=canvasCourse(root,gear);prepare();
         }
-        const unavailable=await claim(r.pool[0].id);
+        const id=r.pool[0].id;
+        const token=r.resume?r.data.checkpoint.token:crypto.getRandomValues(new Uint32Array(4)).join('-');
+        if(!r.resume)try{sessionStorage.setItem('rush:'+token,'{}');}catch{}
+        const unavailable=r.resume?null:await claim(id,token);
         if(!root.open){world.dispose();return;}
         if(unavailable){
           sound.pause();world.dispose();menu();
           root.querySelector('p').textContent=unavailable;
           return;
         }
-        play(r);
+        play(r,gear,token);
       }catch(error){
         console.error(error);sound.pause();world?.dispose();menu();
         root.querySelector('p').textContent='Could not start the course. Tap Start run to retry.';
@@ -381,9 +394,10 @@
       'Stand tall. You belong.', 'A good listener makes a great friend.', 'You can say no and still be kind.',
       'Today is another chance.', 'You have more than one way forward.', 'Be patient with yourself.'
     ];
-    function play(r){
+    function play(r,gear,token){
       const {data,pool}=r;
-      write({pass:null,count:(data.count||0)+1});
+      const checkpointKey='rush:'+token;
+      if(!r.resume)write({pass:null,checkpoint:{id:pool[0].id,token},count:(data.count||0)+1});
       const meters=root.querySelector('#meters'),stars=root.querySelector('#stars'),prompt=root.querySelector('.prompt');
       let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,hurdles=0;
       let score=0,quotes=[],lastQuote;
@@ -399,6 +413,18 @@
       function award(n){score+=n*multiplier();}
       const gates=new Set([pool[0].id]), route=root.querySelector('.route'), flash=root.querySelector('.flash');
       let event,zone=-1,bonus=0,hops=0;
+      let fallback=!!r.resume, lost=false, environment=[0,'Day'];
+      function watchCanvas(){
+        root.querySelector('canvas').addEventListener('webglcontextlost',()=>{lost=true;},{once:true});
+      }
+      watchCanvas();
+      function basic(){
+        try{world.dispose();}catch{}
+        root.querySelector('canvas')?.remove();
+        world=canvasCourse(root,gear);
+        world.zone(...environment);
+        fallback=true;lost=false;last=0;
+      }
       function cheer(text,duration=1050){
         flash.textContent=text;
         flash.getAnimations().forEach(a=>a.cancel());
@@ -410,6 +436,8 @@
         cheer(lastQuote,2250);
       }
       function next(){
+        // Resume at the start of this challenge, without duplicating its coins.
+        try{sessionStorage.setItem(checkpointKey,JSON.stringify({d,score,correct,collected,hops,lane,hurdles}));}catch{}
         const lap=lapIndex(),difficulty=Math.min(12,lap);
         const type=hurdles?'jump':'gate';
         event={type,coins};
@@ -493,7 +521,9 @@
         pause.setAttribute('aria-label',paused?'Resume':'Pause');
         if(paused){
           const box=document.createElement('article');
-          box.innerHTML='<h1>Paused</h1><button class="launch">Resume</button><button class="quit">End run</button>';
+          box.innerHTML='<h1>Paused</h1><button class="launch">Resume</button>'+
+            (fallback?'':'<button class="basic">Switch to simple graphics</button>')+'<button class="quit">End run</button>';
+          if(!fallback)box.querySelector('.basic').onclick=()=>{basic();toggle();};
           root.append(box);box.querySelector('.launch').onclick=toggle;
           box.querySelector('.quit').onclick=()=>finish('Thanks for practicing.');
         }else root.querySelector('article').remove();
@@ -534,7 +564,7 @@
         window.removeEventListener('keydown',key,true);
         document.removeEventListener('visibilitychange',hide);
         root.onpointercancel=root.onpointermove=root.oncancel=root.onpointerdown=root.onpointerup=null;
-        world.dispose();stop=null;
+        try{world.dispose();}catch{}stop=null;
       };
       function reward(){return Math.min(3,Math.floor(collected/3));}
       function finish(message,review){
@@ -542,7 +572,8 @@
         sound.end();
         const distance=Math.floor(d);
         const recent=[{at:new Date().toISOString(),distance,correct,hops,review,topics:[...gates]},...(data.recent||[])].slice(0,5);
-        write({high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
+        try{sessionStorage.removeItem(checkpointKey);}catch{}
+        write({checkpoint:null,high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
           correct:(data.correct||0)+correct,review,recent});
         menu({score,distance,correct,reward:reward(),message,hops,record:distance>(data.best||0)});
       }
@@ -575,7 +606,8 @@
           }
           const district=districtOrder[stage%districts.length];
           const weather=district===0?'Day':conditions[(district+lap)%conditions.length];
-          world.zone(district,weather);
+          environment=[district,weather];
+          try{world.zone(...environment);}catch{basic();}
           route.firstChild.textContent=districts[district]+' · '+weather+' · Lap '+(lap+1);
         }
         route.lastChild.value=d%160;
@@ -609,7 +641,18 @@
         combo.textContent=Math.floor(speed())+' m/s · '+score.toLocaleString()+' pts   /   ×'+multiplier()+'   /   '+correct+' in a row';
         stars.textContent='★ '+collected+' · '+reward()+'/3 credits';
         bonus=Math.max(0,bonus-dt);
-        world.draw(d,x,y,event,bonus,lane);
+        try{
+          if(lost)basic();
+          world.draw(d,x,y,event,bonus,lane);
+        }catch{
+          if(!fallback){basic();return;}
+          toggle();
+        }
+      }
+      if(r.resume){
+        const c=r.resume;
+        d=c.d||0;score=c.score||0;correct=c.correct||0;collected=c.collected||0;hops=c.hops||0;
+        lane=c.lane||0;x=lane*2.2;hurdles=c.hurdles||0;
       }
       next();frame=requestAnimationFrame(tick);
     }

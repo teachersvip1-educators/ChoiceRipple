@@ -107,7 +107,7 @@ const studentOnly = h(async (req, res, next) => { const w = await who(req); if (
 function emptyDoc(name, role) {
   const d = { v: 1, nextId: 1, nextGroup: 1, family: [], students: [], groups: [], assigned: {}, teacher: { name: name, role: 'Teacher' } };
   /* a teacher starts with a class, ready for students to join with its code */
-  if (role === 'teacher') { d.groups.push({ id: 'g1', name: 'My class', kind: 'Class', students: [], assigned: C.STARTERS.slice(), optional: [] }); d.nextGroup = 2; }
+  if (role === 'teacher') { d.groups.push({ id: 'g1', name: 'My class', kind: 'Class', students: [], assigned: [], optional: [] }); d.nextGroup = 2; }
   return d;
 }
 /* what a saved workspace has to look like; returns a reason when it doesn't */
@@ -265,12 +265,20 @@ app.post('/api/runner/start', needDb, h(async (req,res)=>{
   const {id,finishedAt,sid}=req.body || {};
   if(typeof sid!=='string' || (w.sid && sid!==w.sid))return fail(res,403,'Choose your own practice.');
   if(typeof id!=='string' || id.startsWith('_') || typeof finishedAt!=='string')return fail(res,400,'Finish your reflection first.');
-  const rows=await db.q(`update students set progress=jsonb_set(progress,'{_runner,pass}','null'::jsonb),
-    updated_at=now() where account_id=$1 and sid=$2 and progress->'_runner'->>'pass'=$3
+  const token=str(req.body.token,80);
+  const rows=await db.q(`update students set progress=jsonb_set(jsonb_set(
+      jsonb_set(progress,'{_runner}',coalesce(progress->'_runner','{}'::jsonb)),'{_runner,pass}','null'::jsonb),
+      '{_runner,checkpoint}',jsonb_build_object('id',$3::text,'token',$5::text)),
+    updated_at=now() where account_id=$1 and sid=$2 and (
+      progress->'_runner'->>'pass'=$3 or (
+        progress->'_runner'->>'pass' is null and progress->'_runner'->'checkpoint' is null
+        and coalesce(progress->'_runner'->'recent'->0->>'at','')<$4
+        and not exists(select 1 from jsonb_each(progress) entry where entry.value->>'finishedAt'>$4)
+      ))
     and progress->'_runner'->>'review' is null
     and progress->($3::text)->>'finishedAt'=$4
     and length(trim(progress->($3::text)->'tries'->-1->>'note'))>0 returning sid`,
-    [w.accountId,sid,id,finishedAt]);
+    [w.accountId,sid,id,finishedAt,token]);
   if(!rows.length)return fail(res,409,'This run is no longer available. Return to practice.');
   res.json({ok:true});
 }));
@@ -519,6 +527,12 @@ app.post('/api/demo/classes', needDb, h(async (req, res) => {
     if (r.length) return res.json({ code: c, token });
   }
   fail(res, 500, 'Could not make a class code.');
+}));
+// Only the demo device that made a family invitation can revoke it.
+app.post('/api/demo/classes/:code/remove-family', needDb, h(async (req,res)=>{
+  await db.q("delete from demo_classes where code=$1 and token_hash=$2 and data->>'family'='true'",
+    [demoCode(req.params.code),A.tokenHash(str(req.body?.token,200))]);
+  res.json({ok:true});
 }));
 /* the demo teacher's class page, every few seconds: sends the class's settings, gets back who joined and their progress */
 app.post('/api/demo/classes/:code/sync', needDb, h(async (req, res) => {
