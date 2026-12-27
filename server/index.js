@@ -258,6 +258,40 @@ app.get('/api/state', needDb, h(async (req, res) => {
   res.json(w.sid ? await studentState(db.q, w.accountId, w.sid) : await fullState(db.q, w.accountId));
 }));
 
+// Claim a saved reflection atomically, including when two devices start at once.
+app.post('/api/runner/start', needDb, h(async (req,res)=>{
+  const w=await who(req);
+  if(!w)return fail(res,401,'Please sign in.');
+  const {id,finishedAt,sid}=req.body || {};
+  if(typeof sid!=='string' || (w.sid && sid!==w.sid))return fail(res,403,'Choose your own practice.');
+  if(typeof id!=='string' || id.startsWith('_') || typeof finishedAt!=='string')return fail(res,400,'Finish your reflection first.');
+  const rows=await db.q(`update students set progress=jsonb_set(progress,'{_runner,pass}','null'::jsonb),
+    updated_at=now() where account_id=$1 and sid=$2 and progress->'_runner'->>'pass'=$3
+    and progress->'_runner'->>'review' is null
+    and progress->($3::text)->>'finishedAt'=$4
+    and length(trim(progress->($3::text)->'tries'->-1->>'note'))>0 returning sid`,
+    [w.accountId,sid,id,finishedAt]);
+  if(!rows.length)return fail(res,409,'This run is no longer available. Return to practice.');
+  res.json({ok:true});
+}));
+
+// Only anonymous totals from the student's own classes or family leave the server.
+app.get('/api/practice-board', needDb, studentOnly, h(async (req, res) => {
+  res.setHeader('Cache-Control','no-store');
+  const {accountId,sid}=req._who;
+  const [{doc}]=await db.q('select doc from workspaces where account_id=$1',[accountId]);
+  const peers=new Set([doc.family || [],...(doc.groups || []).map(g=>g.students || [])]
+    .filter(ids=>ids.includes(sid)).flat());
+  peers.delete(sid);
+  if(!peers.size)return res.json({scores:[]});
+  const rows=await db.q(`select sid, (select count(*) from jsonb_each(progress) as x(k,v)
+    where left(k,1)<>'_' and jsonb_typeof(v->'tries')='array'
+    and exists(select 1 from jsonb_array_elements(case when jsonb_typeof(v->'tries')='array'
+      then v->'tries' else '[]'::jsonb end) attempt where length(trim(attempt->>'note'))>0)
+    ) as score from students where account_id=$1 and sid=any($2::text[])`,[accountId,[...peers]]);
+  res.json({scores:rows.map(r=>Number(r.score)).sort((a,b)=>b-a)});
+}));
+
 /* an adult saves their workspace (when doc is sent) and any students' progress that changed on this device */
 app.put('/api/state', needDb, adultOnly, h(async (req, res) => {
   const w = req._who, body = req.body || {};

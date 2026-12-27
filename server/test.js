@@ -147,6 +147,16 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     const prog = { joke: { tries: [{ c: 'speak', at: new Date().toISOString(), note: 'I would speak up because it is kind and fair to everyone.' }], value: 'Courage' } };
     r = await kid('PUT', '/api/me', { progress: prog, name: 'Kiddo', look: { skin: 'b', glasses: 1, tc2: '#ffffff' } });
     ok(r.status === 200, 'the student saves progress and their character');
+    const ticket={sid:'s1',id:'joke',finishedAt:prog.joke.tries[0].at};
+    r=await kid('POST','/api/runner/start',ticket);
+    ok(r.status===409,'an assignment or legacy attempt alone does not provide a run');
+    await kid('PUT','/api/me',{progress:{joke:{...prog.joke,finishedAt:ticket.finishedAt},_runner:{pass:'joke'}}});
+    r=await kid('POST','/api/runner/start',{...ticket,sid:'s2'});
+    ok(r.status===403,'another student cannot use the reflection');
+    r=await kid('POST','/api/runner/start',{...ticket,id:'wronganswer'});
+    ok(r.status===409,'a run must use the scenario just completed');
+    const starts=await Promise.all([1,2].map(()=>kid('POST','/api/runner/start',ticket)));
+    ok(starts.map(r=>r.status).sort().join(',')==='200,409','a reflection can only start one run across two tabs');
     r = await parent('GET', '/api/state');
     ok(r.json.progress.s1.joke.value === 'Courage' && r.json.doc.students[0].name === 'Kiddo' && r.json.version === 3, 'the parent sees the student’s progress and new name');
 
@@ -344,6 +354,9 @@ function ok(cond, what) { assert.ok(cond, what); passed++; console.log('  ok  ' 
     ok(r.status === 409 && r.json.taken === true, 'a second Ana in the class is asked to add a last initial');
     r = await j2('POST', '/api/join', { code: cCode, name: 'Ana R' });
     ok(r.status === 200, 'Ana R joins');
+    await j2('PUT','/api/me',{progress:{...prog,incomplete:{tries:[{c:'wait'}]},_runner:{count:12}}});
+    r=await j1('GET','/api/practice-board');
+    ok(r.status===200 && JSON.stringify(r.json)==='{"scores":[1]}','leaderboard only shares anonymous counts of reflected scenarios');
     r = await teach('GET', '/api/state');
     const tg2 = r.json.doc.groups[0], joined = tg2.students.map(sid => r.json.doc.students.find(s => s.id === sid));
     ok(joined.length === 2 && joined.every(s => s && s.joinedWithCode && /^[A-Z2-9]{6}$/.test(s.code)) && r.json.version >= 3,

@@ -122,7 +122,25 @@
       pause();
       if(enabled)nativeCue('end');
     }
-    return {cue,bind,start,pause,pace,end,unlock,close(){
+    // Short two-part pickup and a springy glissando, independent of footsteps.
+    function effect(name,parts){
+      if(!enabled || closed)return;
+      if(ctx?.state!=='running' || !master){nativeCue(name);return;}
+      for(const [delay,from,to,length,level] of parts){
+        const t=ctx.currentTime+delay,osc=ctx.createOscillator(),amp=ctx.createGain();
+        osc.type=name==='coin'?'sine':'triangle';
+        osc.frequency.setValueAtTime(from,t);
+        osc.frequency.exponentialRampToValueAtTime(to,t+length*.72);
+        amp.gain.setValueAtTime(0,t);
+        amp.gain.linearRampToValueAtTime(level,t+.006);
+        amp.gain.exponentialRampToValueAtTime(.001,t+length);
+        osc.connect(amp).connect(master);
+        osc.start(t);osc.stop(t+length);
+      }
+    }
+    const coin=()=>effect('coin',[[0,1170,1330,.072,.32],[.045,1780,1780,.13,.25]]);
+    const jump=()=>effect('jump',[[0,310,1160,.29,.48],[.075,530,1530,.225,.21]]);
+    return {cue,coin,jump,bind,start,pause,pace,end,unlock,close(){
       closed=true;pause();ctx?.close().catch(()=>{});
     }};
   }
@@ -192,6 +210,24 @@
         }
         if(event.type==='jump')for(const lane of event.lanes){
           const [a,b,k]=project(lane*2.2,event.at-d);
+          if(event.object==='crates'){
+            for(let j=1;j<=2;j++){
+              rect(a-k,b-j*1.3*k,2*k,1.25*k,'#962f50');
+              rect(a-.9*k,b-(j*1.3-.12)*k,1.8*k,k,'#f47f35');
+              rect(a-.13*k,b-(j*1.3-.12)*k,.26*k,k,'#ffea79');
+            }
+            continue;
+          }
+          if(event.object==='cones'){
+            for(const side of [-.5,.5])for(let j=0;j<4;j++)
+              rect(a+(side-.45+j*.1)*k,b-(j+1)*k*.24,(.9-j*.2)*k,k*.24,j===2?'white':'#ff6721');
+            continue;
+          }
+          if(event.object==='drums'){
+            rect(a-.93*k,b-.9*k,1.86*k,.9*k,'#d63759');
+            rect(a-.93*k,b-.6*k,1.86*k,.26*k,'#ffd34d');
+            continue;
+          }
           rect(a-k,b-k,k*2,k,'#e0573a');
           for(let i=-2;i<3;i++)rect(a+i*.4*k,b-k,.19*k,.45*k,'white');
         }
@@ -218,7 +254,7 @@
       }
     };
   }
-  function open(read,write,refresh){
+  function open(read,write,refresh,claim){
     if(document.querySelector('.runner')) return;
     const root=document.createElement('dialog');
     root.className='runner';
@@ -253,9 +289,10 @@
     };
     window.addEventListener('hashchange',close);
     function menu(result){
+      root.oncancel=null;
       const {data,left,reason,total}=read();
-      const gear=data.gear||[];
-      const next=prices.find(p=>p>total);
+      const owned=items.map((_,i)=>!!data.paid?.['gear'+i]);
+      const gear=owned.map((paid,i)=>paid && !!data.gear?.[i]);
       root.innerHTML=`<article><button class="exit" aria-label="Close runner">×</button>
         <svg class="rush-art" viewBox="0 0 400 112" aria-hidden="true">
           <defs><linearGradient id="dawn" x2="0" y2="1"><stop stop-color="#7068eb"/><stop offset="1" stop-color="#ffb78e"/></linearGradient></defs>
@@ -269,35 +306,42 @@
           <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
         </svg>
         <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>${result?(result.record?'New best!':'Good practice.'):'Campus Rush'}</h1>
-        <p>${result?.message || 'Race through six places, from school halls to the jungle. Jump hurdles and steer toward the better choice.'}</p>
+        <p>${result?.message || 'Race through six places, from school halls to the jungle. Jump low obstacles, steer around tall crates and choose the helpful response.'}</p>
         <div class="rush-score">${result?result.score.toLocaleString()+' points · '+result.correct+' in a row':'Every 3 better choices boosts your score multiplier'}</div>
         <div class="stats">${result?`<strong>${result.distance} m<small>Distance</small></strong><strong>★ ${result.reward}<small>Credits</small></strong><strong>${result.correct}<small>Better choices</small></strong>`:
         '<strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>★<small>Collect</small></strong>'}</div>
         <p>${result?result.hops+(result.hops===1?' jump · ':' jumps · '):''}Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
         <div class="rush-audio"><button class="sound-switch"></button><button class="sound-test">Test sound</button></div>
-        <button class="launch">${left?(result?'Play again':'Start run'):'Back to practice'}</button>
-        <p>${reason || 'Swipe left or right to change lanes. Swipe up to jump. Best score · '+Number(data.high||0).toLocaleString()}</p>
-        <small>★ ${total} Courage Credits · ${next?(next-total)+' to next unlock':'All unlocked'}</small>
-        <progress value="${total}" max="${next||80}"></progress>
-        <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${total<prices[i]?'disabled':''} aria-pressed="${!!gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${total<prices[i]?'★ '+prices[i]:gear[i]?'✓ On':'Equip'}</small></button>`).join('')}</div>
+        <button class="launch">${left?'Start run':data.review?'Review this scenario':'Back to practice'}</button>
+        <p>${reason || 'Swipe left or right to change lanes. Swipe up, press ↑ or Space to jump. Best score · '+Number(data.high||0).toLocaleString()}</p>
+        <small>★ ${total} available · 20 per new scenario · up to 3 per run</small>
+        <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${!owned[i] && total<prices[i]?'disabled':''} aria-pressed="${gear[i]}">${['🧢','👕','🛹'][i]}<br>${name}<small>${owned[i]?(gear[i]?'✓ On':'Equip'):'Buy ★ '+prices[i]}</small></button>`).join('')}</div>
         </article>`;
       sound.bind(root.querySelector('.sound-switch'),root.querySelector('.sound-test'));
       root.querySelector('.exit').onclick=close;
       root.querySelector('.launch').onclick=left?start:close;
+      if(left)root.querySelector('.launch').focus({preventScroll:true});
       root.querySelectorAll('[data-item]').forEach(b=>b.onclick=()=>{
         const g=gear.slice(), i=Number(b.dataset.item);
-        g[i]=!g[i];write({gear:g});menu(result);
+        const current=read(), paid={...current.data.paid};
+        if(!paid['gear'+i]){
+          if(current.total<prices[i])return;
+          paid['gear'+i]=prices[i];
+        }
+        g[i]=!g[i];write({gear:g,paid});menu(result);
       });
     }
     async function start(){
       if(starting)return;
       starting=true;sound.start();
       try{
+        root.querySelectorAll('button').forEach(b=>b.disabled=true);
+        root.oncancel=e=>e.preventDefault();
         const startButton=root.querySelector('.launch');
         startButton.disabled=true;
         startButton.textContent='Loading course…';
         const course=await Promise.race([
-          import('./course.mjs?v=campus-trails').then(m=>m.course).catch(()=>canvasCourse),
+          import('./course.mjs?v=campus-obstacles2').then(m=>m.course).catch(()=>canvasCourse),
           new Promise(resolve=>setTimeout(()=>resolve(canvasCourse),4500))
         ]);
         if(!root.open)return;
@@ -305,10 +349,17 @@
         if(!r.left){sound.pause();return menu();}
         root.innerHTML=`<div class="hud"><b id="meters"></b><b id="stars"></b><button class="audio"></button><button aria-label="Pause">Ⅱ</button></div>
           <div class="prompt"></div><div class="route"><small></small><progress max="160" value="0"></progress></div><div class="combo"></div><output class="flash"></output>`;
-        try{world=course(root,r.data.gear||[]);}
+        try{world=course(root,items.map((_,i)=>r.data.paid?.['gear'+i] && r.data.gear?.[i]));}
         catch{
           root.querySelector('canvas')?.remove();
-          world=canvasCourse(root,r.data.gear||[]);
+          world=canvasCourse(root,items.map((_,i)=>r.data.paid?.['gear'+i] && r.data.gear?.[i]));
+        }
+        const unavailable=await claim(r.pool[0].id);
+        if(!root.open){world.dispose();return;}
+        if(unavailable){
+          sound.pause();world.dispose();menu();
+          root.querySelector('p').textContent=unavailable;
+          return;
         }
         play(r);
       }catch(error){
@@ -332,20 +383,21 @@
     ];
     function play(r){
       const {data,pool}=r;
-      write({day:r.day,used:r.used+1,count:(data.count||0)+1});
+      write({pass:null,count:(data.count||0)+1});
       const meters=root.querySelector('#meters'),stars=root.querySelector('#stars'),prompt=root.querySelector('.prompt');
-      let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,hurdles=0,hurdleBudget=3;
-      let deck=[],score=0,lastScenario,quotes=[],lastQuote;
+      let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,hurdles=0;
+      let score=0,quotes=[],lastQuote;
       const lapIndex=()=>Math.floor(d/(160*districts.length));
       root.oncancel=e=>{e.preventDefault();if(!paused)toggle();};
       const combo=root.querySelector('.combo');
       const districts=['School Hall','Rainbow Playground','Maple Street','Stadium Track','Pine Forest','Jungle Trail'];
+      const districtOrder=districts.map((_,i)=>i);
       const conditions=['Day','Day','Rain','Night','Day','Rain'];
       const coins=[];
       let trailAt=7;
       const multiplier=()=>Math.min(5,1+Math.floor(correct/3));
       function award(n){score+=n*multiplier();}
-      const gates=new Set(), route=root.querySelector('.route'), flash=root.querySelector('.flash');
+      const gates=new Set([pool[0].id]), route=root.querySelector('.route'), flash=root.querySelector('.flash');
       let event,zone=-1,bonus=0,hops=0;
       function cheer(text,duration=1050){
         flash.textContent=text;
@@ -358,37 +410,38 @@
         cheer(lastQuote,2250);
       }
       function next(){
-        // Six hurdles per nine decisions initially. Carry fractions forward
-        // across laps, adding one per nine decisions each lap up to twelve.
+        const lap=lapIndex(),difficulty=Math.min(12,lap);
         const type=hurdles?'jump':'gate';
         event={type,coins};
         if(type==='jump'){
           hurdles--;
-          event.at=d+speed()*Math.max(1.25,1.95-d/740);
+          const dodge=lap>=1 && Math.random()<.16+difficulty*.022;
+          event.object=dodge?'crates':['hurdle','cones','drums'][Math.floor(Math.random()*3)];
+          const seconds=(dodge?1.95:1.62)+Math.random()*.42-difficulty*.045;
+          event.at=d+speed()*seconds;
           event.lanes=[lane];
-          if(d>190 && Math.random()<.65)event.lanes.push(lane===0?(Math.random()<.5?-1:1):0);
-          if(d>460 && Math.random()<.35)event.lanes=[-1,0,1];
+          if(d>150 && Math.random()<.45+difficulty*.04){
+            const other=[-1,0,1].filter(l=>l!==lane);
+            event.lanes.push(other[Math.floor(Math.random()*2)]);
+          }
+          if(!dodge && d>400 && Math.random()<.21+difficulty*.024)event.lanes=[-1,0,1];
         }else{
-          hurdleBudget+=6+Math.min(6,lapIndex());
-          hurdles=Math.floor(hurdleBudget/9);
-          hurdleBudget%=9;
-          if(!deck.length)deck=pool.slice();
-          const count=!correct && r.recentCount?r.recentCount:deck.length;
-          let index=Math.floor(Math.random()*count);
-          if(deck.length>1 && deck[index]===lastScenario)index=(index+1)%deck.length;
-          const s=deck.splice(index,1)[0];
-          lastScenario=event.s=s;
+          // Gradually mix in doubles, then triples. Never require a blind change of lane.
+          hurdles=1;
+          if(Math.random()<.08+difficulty*.067)hurdles++;
+          if(lap>=4 && Math.random()<(difficulty-3)*.045)hurdles++;
+          const s=event.s=pool[0];
           event.good=Math.random()<.5?0:1;
           // Let the quote linger during the approach, clear before the gate.
           if(correct%2===1)inspire();
-          const strong=s.choices.find(c=>c.kind==='strong');
-          const risky=s.choices.find(c=>c.kind==='risky') || s.choices.find(c=>c.kind==='mixed');
+          const strong=s.choices.find(c=>c.kind==='strong') || s.choices[0];
+          const risky=s.choices.find(c=>c.kind==='risky') || s.choices.find(c=>c!==strong);
           const title=s.title;
           event.labels=event.good?[risky.label,strong.label]:[strong.label,risky.label];
           // Short approach with extra time for longer decisions. Center still waits.
           const words=event.labels.join(' ').trim().split(/ +/).length;
           const seconds=Math.max(3.4,Math.min(5.2,2.5+words*.1));
-          event.at=d+Math.min(132,speed()*seconds);
+          event.at=d+speed()*seconds;
           cue(340,580,.18);
           prompt.innerHTML='<span></span><div><b></b><b></b></div>';
           prompt.firstChild.textContent=title;
@@ -398,7 +451,11 @@
 
           });
         }
-        if(type==='jump')prompt.textContent=event.lanes.length===3?'Jump the full barrier!':'Jump or switch lanes';
+        if(type==='jump'){
+          const safe=[-1,0,1].filter(l=>!event.lanes.includes(l)).map(l=>['left','middle','right'][l+1]);
+          prompt.textContent=event.object==='crates'?'Tall crates! Move '+safe.join(' or '):
+            safe.length?'Jump or switch lanes':'Jump the whole row!';
+        }
         // Equal rewards on each gate path. No coins directly inside a barrier.
         const spacing=Math.max(2.25,speed()*.115);
         trailAt=Math.max(trailAt,d+3);
@@ -415,10 +472,12 @@
           for(const path of paths)coins.push({at:trailAt,x:path*2.2});
         }
       }
-      function speed(){return Math.min(29,11+d*.034);}
+      function speed(){
+        return Math.min(24,11+d*.025)+Math.min(18,d/640);
+      }
       function move(i){
         if(paused)return;
-        if(i===2){if(!jump){jump=.86;cue(240,880,.28);}}
+        if(i===2){if(!jump){jump=.86;sound.jump();}}
         else {
           const nextLane=Math.max(-1,Math.min(1,lane+(i?1:-1)));
           if(lane!==nextLane)cue(190,90,.09);
@@ -441,12 +500,16 @@
       }
       pause.onclick=toggle;
       function key(e){
-        const i=['ArrowLeft','ArrowRight','ArrowUp',' '].indexOf(e.key);
-        if(i>=0&&!paused){e.preventDefault();if(!e.repeat)move(Math.min(i,2));}
+        if(paused || e.altKey || e.metaKey || e.ctrlKey)return;
+        const action={ArrowLeft:0,KeyA:0,ArrowRight:1,KeyD:1,ArrowUp:2,KeyW:2,Space:2,' ':2,w:2,W:2}[e.code || e.key];
+        if(typeof action!=='number')return;
+        e.preventDefault();
+        e.stopPropagation();
+        if(!e.repeat){sound.unlock();move(action);}
       }
       function hide(){if(document.hidden&&!paused)toggle();}
       document.addEventListener('visibilitychange',hide);
-      window.addEventListener('keydown',key);
+      window.addEventListener('keydown',key,true);
       // One swipe makes one move, even when a finger travels across the screen.
       let touch;
       function gesture(e){
@@ -468,7 +531,7 @@
       root.onpointerup=e=>{gesture(e);if(touch?.id===e.pointerId)touch=null;};
       stop=()=>{
         cancelAnimationFrame(frame);
-        window.removeEventListener('keydown',key);
+        window.removeEventListener('keydown',key,true);
         document.removeEventListener('visibilitychange',hide);
         root.onpointercancel=root.onpointermove=root.oncancel=root.onpointerdown=root.onpointerup=null;
         world.dispose();stop=null;
@@ -500,7 +563,17 @@
         const stage=Math.floor(d/160);
         if(stage!==zone){
           zone=stage;
-          const district=stage%districts.length,lap=Math.floor(stage/districts.length);
+          const lap=lapIndex();
+          // Visit all six environments, varying their order on every circuit.
+          if(stage%districts.length===0 && lap){
+            const last=districtOrder.at(-1);
+            for(let i=districtOrder.length-1;i>0;i--){
+              const j=Math.floor(Math.random()*(i+1));
+              [districtOrder[i],districtOrder[j]]=[districtOrder[j],districtOrder[i]];
+            }
+            if(districtOrder[0]===last)[districtOrder[0],districtOrder[1]]=[districtOrder[1],last];
+          }
+          const district=districtOrder[stage%districts.length];
           const weather=district===0?'Day':conditions[(district+lap)%conditions.length];
           world.zone(district,weather);
           route.firstChild.textContent=districts[district]+' · '+weather+' · Lap '+(lap+1);
@@ -516,16 +589,18 @@
           const height=prevY+(y-prevY)*t;
           if(Math.abs(lateral)>.56 || height>1.02)continue;
           coin.picked=true;
-          collected++;cue(840+collected%6*70,1550,.1);award(10);bonus=.36;
+          collected++;sound.coin();award(10);bonus=.36;
         }
         if(delta>=0){
           if(event.type==='jump'){
-            if(y>=.8){hops++;cue(470,760);award(25);}
-            if(event.lanes.some(l=>Math.abs(x-l*2.2)<=1.1) && y<.8)return finish('Tripped on a hurdle? That happens. Take a breath and try again.');
+            const blocked=event.lanes.some(l=>Math.abs(x-l*2.2)<=1.1);
+            if(event.object==='crates' && blocked)return finish('Those crates were tall! Next time, steer into an open lane.');
+            if(y>=.8 && event.object!=='crates'){hops++;cue(470,760);award(25);}
+            if(blocked && y<.8)return finish('Hit an obstacle? That happens. Take a breath and try again.');
           }else{
             gates.add(event.s.id);
             if(!lane){d=event.at-4;return;}
-            if((lane>0?1:0)!==event.good)return finish('Let’s try that topic together. Your next practice is ready.',event.s.id);
+            if((lane>0?1:0)!==event.good)return finish('That was a tricky moment. Take a breath and try the full scenario again.',event.s.id);
             correct++;cue(575,1260,.3);award(100);
           }
           next();

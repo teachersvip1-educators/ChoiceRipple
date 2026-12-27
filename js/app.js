@@ -453,7 +453,7 @@
   function assignEntry(sid, id) { return assignedTo(sid).filter(function (a) { return a.id === id; })[0]; }
   function fromLabel(sid, id) { var a = assignEntry(sid, id); return a && a.by === 'teacher' ? 'From ' + state.teacher.name : 'From your parent'; }
   /* students only see what was assigned or offered to them, plus anything they already practiced */
-  function runnerReviewId(sid) { return prog(sid)._runner?.extraReview === 'heated' ? 'heated' : null; }
+  function runnerReviewId(sid) { return prog(sid)._runner?.extraReview || null; }
   function canSee(sid, id) { return !!(runnerReviewId(sid)===id || assignEntry(sid, id) || rec(sid, id)); }
   function scopeCount(sid) { return doneList(sid).length + waiting(sid).length + optional(sid).length; }
   function lookOf(st) { return st ? st.look : null; }
@@ -534,7 +534,52 @@
   /* decorative concentric rings: the ripple motif */
   /* Courage Credits: the same amount for every finished practice, whatever the choice was */
   var CREDIT = 20;
-  function credits(sid) { return doneList(sid).length * CREDIT + (prog(sid)._runner?.earned || 0); }
+  // Badges track lifetime earnings. Purchases only reduce the spendable balance.
+  const colors=[
+    ['tc','#8755f2','Electric violet',10],['tc','#00cbbb','Lagoon',15],
+    ['bg','#ffb384','Sunset sky',15],['bg','#89ddff','Arctic sky',20]
+  ];
+  function lifetime(sid) { return doneList(sid).length*CREDIT + (Number(prog(sid)._runner?.earned)||0); }
+  function credits(sid) {
+    const paid=Object.values(prog(sid)._runner?.paid || {}).reduce((sum,n)=>sum+(Number(n)||0),0);
+    return Math.max(0,lifetime(sid)-paid);
+  }
+  function achievements(st){
+    const done=doneList(st.id),days=new Set();
+    for(const s of done)for(const t of rec(st.id,s.id).tries){
+      if(t.note)days.add(new Date(t.reflectedAt || t.at).toDateString());
+    }
+    const date=new Date();
+    if(!days.has(date.toDateString()))date.setDate(date.getDate()-1);
+    let streak=0;
+    while(days.has(date.toDateString())){streak++;date.setDate(date.getDate()-1);}
+    return '<section class="practice-track"><div><strong>Level '+(1+Math.floor(done.length/5))+'</strong> · '+(5-done.length%5)+' to next level</div>'+
+      '<strong>'+streak+'-day streak</strong><details class="practice-board"><summary>Practice leaderboard</summary>'+
+      '<p>Each different scenario you finish with a reflection counts once. Five move you up a level.</p><ol></ol></details></section>';
+  }
+  document.addEventListener('toggle',async e=>{
+    const board=e.target;
+    if(!board.open || !board.matches?.('.practice-board'))return;
+    const sid=activeStudent().id,list=board.querySelector('ol');
+    const peers=new Set([state.family,...state.groups.map(g=>g.students)].filter(ids=>ids?.includes(sid)).flat());
+    peers.delete(sid);
+    let scores=[...peers].filter(id=>!student(id)?.runnerSample).map(id=>doneList(id).length);
+    if(MODE==='student' && !PEEK){
+      list.textContent='Loading…';
+      const j=await api('GET','/api/practice-board').catch(()=>null);
+      if(!j?.scores){list.textContent='Could not load scores. Close and reopen to retry.';return;}
+      scores=j.scores;
+    }
+    if(!board.isConnected)return;
+    const rows=scores.map(score=>({score}));
+    rows.push({score:doneList(sid).length,me:true});
+    rows.sort((a,b)=>b.score-a.score);
+    let rank=1;
+    list.innerHTML=rows.map(({score,me},i)=>{
+      if(i && rows[i-1].score!==score)rank=i+1;
+      return '<li'+(me?' class="mine"':'')+'>#'+rank+' · '+(me?'You':'Practice partner')+'<b>'+score+'</b></li>';
+    }).join('')+(rows.length===1?'<li>Only your score is available so far.</li>':'');
+  },true);
   /* milestones: credits add up to badges (3, 7, 12, 20, 30 and 48 finished practices) */
   var MILESTONES = [[60, 'Brave Starter'], [140, 'Steady Thinker'], [240, 'Kind Helper'], [400, 'Courage Builder'], [600, 'Wise Chooser'], [960, 'ChoiceLabs Champion']];
   var BADGE = '<svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 2.500l2.900 6 6.600.9-4.800 4.600 1.200 6.500L12 17.400l-5.900 3.100 1.200-6.500L2.500 9.400l6.600-.9z" fill="currentColor"/></svg>';
@@ -545,7 +590,7 @@
   function milesCard(total) {
     var m = milestone(total);
     return '<section class="miles" aria-label="Courage Credits and badges"><span class="miles-badge' + (m.badge ? ' is-on' : '') + '" aria-hidden="true">' + BADGE + '</span>' +
-      '<div class="miles-main"><p class="miles-top"><span><strong>' + total + '</strong> Courage Credits</span>' + (m.badge ? '<span class="miles-name">' + m.badge + '</span>' : '') + '</p>' +
+      '<div class="miles-main"><p class="miles-top"><span><strong>' + total + '</strong> lifetime credits</span>' + (m.badge ? '<span class="miles-name">' + m.badge + '</span>' : '') + '</p>' +
       '<div class="miles-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + m.pct + '" aria-label="Progress to your next badge"><i style="width:' + Math.max(3, m.pct) + '%"></i></div>' +
       '<p class="miles-next">' + (m.next ? '<b>' + m.left + ' more</b> to earn the <b>' + m.next[1] + '</b> badge. Each finished practice is ' + CREDIT + '.' : 'You’ve earned every badge. Amazing work!') + '</p>' +
       '<ul class="miles-list" aria-label="Badges">' + MILESTONES.map(function (x) {
@@ -1038,20 +1083,23 @@
     if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
     if (r.name === 'runner') {
-      if (MODE === 'guest') enterDemo('#/runner');
-      if (MODE === 'demo' && !joinedDemo() && !PEEK) {
+      if (MODE === 'guest') { MODE='demo'; state=migrate(seed()); paintTheme(); }
+      if (['demo','static'].includes(MODE) && !joinedDemo() && !PEEK) {
         // Keep the standalone example separate from existing demo students and real accounts.
         let sample = state.students.find(s => s.runnerSample);
         if (!sample) {
           sample = student(newStudent('Alex (runner demo)', 'middle'));
           sample.runnerSample = true;
           state.family.push(sample.id);
-          state.assigned[sample.id] = [{id:'heated', by:'parent'}];
+          state.assigned[sample.id] = [{id:'heated', by:'parent'},{id:'wronganswer',by:'parent'}];
           const at = new Date().toISOString();
           prog(sample.id).heated = {finishedAt:at, value:'Staying calm', tries:[{c:'walk', at,
             note:'I can take a breath and walk away before I say something hurtful.'}]};
         }
+        const demoProgress=prog(sample.id);
+        if(!demoProgress._runner)demoProgress._runner={pass:'heated'};
         state.active = sample.id;
+        paintAccount();
         sessionDone = [];
         save();
       }
@@ -1203,7 +1251,7 @@
       '<section class="steps3 five" aria-label="How a practice works">' +
         '<div class="step3"><span class="num">1</span><div><h3>Situation</h3><p>A short real-life moment with a picture. Listen reads it aloud.</p></div></div>' +
         '<div class="step3"><span class="num">2</span><div><h3>Your choice</h3><p>Three honest options, each with a picture of what it looks like.</p></div></div>' +
-        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>Swipe to take one quick shot, kick or throw, then see the likely outcome of that exact choice.</p></div></div>' +
+        '<div class="step3"><span class="num">3</span><div><h3>What could happen</h3><p>See how your choice could affect you and the people around you.</p></div></div>' +
         '<div class="step3"><span class="num">4</span><div><h3>Reflect</h3><p>Write why you chose it and what you’d do next time, in 10 words or more.</p></div></div>' +
         '<div class="step3"><span class="num">5</span><div><h3>Complete</h3><p>A message for that choice, Courage Credits, and the next practice.</p></div></div>' +
       '</section>' +
@@ -1462,50 +1510,38 @@
   function runnerEntry() {
     const demo = (MODE === 'guest' || MODE === 'demo') && !joinedDemo() && !PEEK;
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
-      (demo ? 'Try the endless runner with a sample student who has finished practice.' : 'Finish your assigned practice to earn runs.') +
+      (demo ? 'Play as Alex with one sample reflection already finished.' : 'Finish a scenario and its reflection to earn one run.') +
       '</p></div><a class="btn sun" href="#/runner">' + (demo ? 'Try runner demo' : 'Go to runner') + '</a></section>';
   }
   function runnerState(st) {
     const p = prog(st.id), data = p._runner || {};
-    const day = new Date().toDateString();
-    const assignments=assignedTo(st.id);
-    const eligible=assignments.map(a=>D.scenario(a.id)).filter(s=>s && D.topic(s.topic).group==='everyday' &&
-      s.choices.some(c=>c.kind==='strong') && s.choices.some(c=>c.kind==='risky'||c.kind==='mixed'));
-    const finished=s=>p[s.id]?.finishedAt || p[s.id]?.tries?.at(-1)?.at;
-    const completed=doneList(st.id).some(s=>p[s.id].tries.at(-1).note && new Date(finished(s)).toDateString()===day);
-    const assigned=assignments.some(a=>a.assignedAt && new Date(a.assignedAt).toDateString()===day);
-    const recent=eligible.filter(s=>isDone(st.id,s.id) && Date.now()-Date.parse(finished(s))<7*DAY);
-    // When all assignments are faith-based, use a neutral everyday scenario.
-    // Lead with recent practice, then rotate through the other assigned topics.
-    const pool=eligible.length?[...recent,...eligible.filter(s=>!recent.includes(s))]:[D.scenario('heated')];
-    const limit=st.runLimit ?? 3, used=day===data.day?data.used:0;
-    const review=data.review && D.scenario(data.review) && (assignEntry(st.id,data.review) || data.extraReview===data.review);
-    const reason=!limit?'Runner is turned off.':review?'Finish your review reflection first.':
-      used>=limit?'All done for today. Practice again tomorrow.':
-      !completed && !assigned?'Finish one practice today to unlock Campus Rush.':'';
-    const target=limit && (review?data.review:(!completed && !assigned && used<limit && (openOne(st.id) || waiting(st.id)[0] || assignments[0]?.id)));
-    return {day,data,used,target,pool,recentCount:recent.length,left:reason?0:limit-used,reason,total:credits(st.id)};
+    const scenario=data.pass && D.scenario(data.pass);
+    const ready=!openOne(st.id) && scenario && isDone(st.id,scenario.id) && p[scenario.id].tries.at(-1)?.note;
+    const review=data.review && D.scenario(data.review);
+    const reason=st.runLimit===0?'Runner is turned off.':review?'Finish your review and reflection.':
+      !ready?'Finish a scenario and reflection for one run.':'';
+    const target=st.runLimit!==0 && reason && (openOne(st.id) || queue(st.id)[0]);
+    return {data,target,pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
   }
   function runnerCard(st) {
     const r = runnerState(st);
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
       '</small><h2>Campus Rush' + (r.left ? ' unlocked!' : '') + '</h2>' +
-      (r.reason || plural(r.left, 'run') + ' left today · Best ' + (r.data.best || 0) + ' m') +
+      (r.reason || '1 run · ' + esc(r.pool[0].title)) +
       '</div>' + (r.target ? '<a class="btn sun" href="#/practice/' + esc(r.target) + '">' +
         (r.data.review ? 'Start review' : 'Continue practice') + '</a>' :
-        '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Play Campus Rush') + '</button>') + '</section>';
+        '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : '>Play Campus Rush') + '</button>') +
+        (!r.left && st.runLimit!==0?'<button class="btn small ghost" id="gearShop">Runner shop</button>':'') + '</section>';
   }
   function runnerReport(st) {
     const r = runnerState(st), d = r.data;
-    return fold('runner', 'Runner · review activity', plural(d.count || 0, 'run') + ' · ' + (d.earned || 0) +
-      ' credits · ' + plural(Number(d.correct) || 0, 'better choice') + (d.review ? ' · Review due: ' + esc(D.scenario(d.review)?.title || 'Practice') : ''),
-      '<label>Daily runs after a new assignment or completed practice <select id="runLimit" data-sid="' + esc(st.id) + '">' +
-      [0,1,2,3,4,5].map(n => '<option value="' + n + '"' + (n === (st.runLimit ?? 3) ? ' selected' : '') + '>' + (n || 'Off') + '</option>').join('') +
-      '</select></label><p>Each run earns up to 3 credits. A new scenario earns 20. Changes save automatically.</p>' +
+    return fold('runner', 'Campus Rush · review only',
+      d.review ? 'Reflection due · ' + esc(D.scenario(d.review)?.title || 'Practice') : 'One review run per completed scenario and reflection.',
+      '<label>Review runs <select id="runLimit" data-sid="' + esc(st.id) + '">' +
+      '<option value="1">On</option><option value="0"' + (st.runLimit===0?' selected':'') + '>Off</option></select></label>' +
       (Array.isArray(d.recent) && d.recent.length ? '<h3>Recent review runs</h3><ol class="run-log">' + d.recent.slice(0,5).filter(run => Array.isArray(run?.topics)).map(run => {
         const topics = [...new Set(run.topics.map(id => D.scenario(id)).filter(Boolean).map(s => D.topic(s.topic).name))];
-        return '<li><strong>' + esc(new Date(run.at).toLocaleDateString()) + ' · ' + Number(run.distance) + ' m</strong> · ' +
-          plural(Number(run.correct), 'better choice') + '<br>' + esc(topics.join(', ') || 'No gates reached') +
+        return '<li><strong>' + esc(new Date(run.at).toLocaleDateString()) + '</strong> · ' + esc(topics.join(', ') || 'No gates reached') +
           (run.review ? '<br>Reflection requested · ' + esc(D.scenario(run.review)?.title || 'Practice') : '') + '</li>';
       }).join('') + '</ol>' : ''));
   }
@@ -1514,15 +1550,37 @@
     student(e.target.dataset.sid).runLimit = Number(e.target.value);
     save();
   });
+  async function claimRun(sid,id){
+    if(!live() || PEEK)return;
+    const finishedAt=rec(sid,id)?.finishedAt;
+    flush();
+    for(let i=0;i<100 && sync.busy;i++)await new Promise(resolve=>setTimeout(resolve,50));
+    if(sync.busy || sync.timer)throw Error('Still saving');
+    const result=await api('POST','/api/runner/start',{sid,id,finishedAt});
+    if(result.status===409){
+      const current=await api('GET','/api/state');
+      if(current.status===200)state=fromServer(current);
+      return result.error;
+    }
+    if(!result.ok)throw Error('Could not confirm reflection');
+  }
   document.addEventListener('click', e => {
-    if (e.target.id !== 'runOpen') return;
+    if (e.target.id !== 'runOpen' && e.target.id !== 'gearShop') return;
     const st = activeStudent();
+    let played=false;
     CRRunner.open(() => runnerState(student(st.id)), patch => {
       const p = prog(st.id);
       if (patch.review && !assignEntry(st.id,patch.review)) patch.extraReview=patch.review;
       p._runner = Object.assign({}, p._runner, patch);
+      if (patch.count) played=true;
       save();
-    }, () => { if (prog(st.id)._runner?.review) go('#/student'); else render(true); });
+      if(live())flush();
+    }, () => {
+      if(!played || activeStudent()?.id!==st.id || !['student','practice','done'].includes(route().name))return render(true);
+      play=null;
+      const next=openOne(st.id)||queue(st.id)[0];
+      go(next?'#/practice/'+next:'#/student');
+    }, id=>claimRun(st.id,id));
   });
   function viewStudent() {
     var st = activeStudent();
@@ -1542,7 +1600,7 @@
           '<p class="me-stats"><strong>' + done.length + '</strong> of ' + total + ' practices done' + (w.length ? ' · <strong>' + w.length + '</strong> assigned and waiting' : '') + ' · <strong>' + credits(st.id) + '</strong> Courage Credits</p></div>' +
         '<div class="me-actions"><a class="btn small ghost" href="#/student/profile">Edit my character</a>' + (MODE === 'student' || (ACCESS && !live()) ? '<button type="button" class="btn small quiet" data-act="switch-student">Sign out</button>'
           : MODE === 'adult' && !PEEK ? '<button type="button" class="btn small quiet" data-act="switch-student">Back to the ' + (WHO.role === 'teacher' ? 'teacher' : 'parent') + ' view</button>' : '') + '</div>' +
-      '</section>' + runnerCard(st) + up + milesCard(credits(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') +
+      '</section>' + achievements(st) + (runnerState(st).left ? runnerCard(st)+up : up+runnerCard(st)) + milesCard(lifetime(st.id)) + (gameOn() ? CRGame.stats(prog(st.id)._game) : '') +
       (w.length ? '<section class="block"><div class="block-head"><h2>Up next</h2><p>' + plural(w.length, 'practice') + ' assigned to you. Finish each one before you start the next.</p></div>' + rows(w) + '</section>' : '') +
       (o.length ? '<section class="block"><div class="block-head"><h2>Optional practices</h2><p>Extra practices you can try if you want to.</p></div>' + rows(o) + '</section>' : '') +
       (done.length ? '<section class="block"><div class="block-head"><h2>Finished</h2><p>Practice one again to try a different choice.</p></div>' + rows(done.map(function (s) { return s.id; })) + '</section>' : '') +
@@ -1559,7 +1617,13 @@
     var st = activeStudent();
     if (!st) { go('#/student'); return null; }
     if (!draft) draft = { name: st.name, look: Object.assign({}, st.look) };
-    var O = A.options, L = draft.look;
+    var O = {...A.options}, L = draft.look;
+    const paid=prog(st.id)._runner?.paid || {};
+    const extras=colors.map(([field,value,name,cost],i)=>{
+      const owned=paid['color'+i];
+      if(owned)O[field]=O[field].concat(value);
+      return '<button class="btn small ghost" type="button" data-act="buy-color" data-color="'+i+'" '+(owned||credits(st.id)<cost?'disabled':'')+'><i style="background:'+value+'"></i>'+name+' · '+(field==='tc'?'Shirt':'Background')+' · '+(owned?'Owned':'★ '+cost)+'</button>';
+    }).join('');
     var presets = '';
     for (var i = 0; i < A.avatarCount; i++) presets += '<button type="button" class="preset" data-act="preset" data-i="' + i + '" aria-label="Start from character ' + (i + 1) + '"><span class="avatar md">' + A.avatar(i, '') + '</span></button>';
     return '<div class="page"><a class="back" href="#/student">' + ICON.back + ' Back to my practice</a>' +
@@ -1583,6 +1647,7 @@
           swatches('tc', O.tc, L.tc, 'Top colour') +
           '<fieldset class="field"><legend>Glasses</legend><div class="optchips"><label class="optchip"><input type="checkbox" name="glasses"' + (L.glasses ? ' checked' : '') + '><span>I wear glasses</span></label></div></fieldset>' +
           swatches('bg', O.bg, L.bg || O.bg[0], 'Background') +
+          '<fieldset class="field color-shop"><legend>Extra colors · ★ '+credits(st.id)+' available</legend>'+extras+'</fieldset>' +
         '</div>' +
         '<div class="actions maker-actions"><button class="btn primary" type="submit">Save my character</button><a class="btn ghost" href="#/student">Cancel</a></div>' +
       '</form></div>';
@@ -1861,20 +1926,20 @@
       foot: 'Credits celebrate practice, not perfect answers.' };
     if (mode === 'preview') { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'What a student earns for each finished practice. Nothing is saved in a preview.'; }
     else if (play.first) { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'Earned for practicing a thoughtful next step.'; }
-    else { w.amount = CREDIT + ' Courage Credits kept'; w.why = 'You earned these the first time. Trying it again is practice too.'; }
+    else { w.amount = 'Practice complete'; w.why = 'You earned these the first time. Trying it again is practice too.'; }
     return w;
   }
   function playComplete(s) {
     var w = wrapUp(s), c = w.c, mode = play.mode, nx = nextTarget(s);
     /* a badge the credits from this practice just reached, or how far the next one is */
-    var ms = w.total != null ? milestone(w.total) : null, hit = !!(ms && play.first && ms.badge && w.total - CREDIT < ms.at);
+    var earned = w.total != null ? lifetime(activeStudent().id) : null, ms = earned != null ? milestone(earned) : null, hit = !!(ms && play.first && ms.badge && earned - CREDIT < ms.at);
     /* the last picture is a helpful outcome with the student in it: their own choice when it helps, otherwise the stronger step */
     var best = c.kind === 'strong' ? c : s.choices.filter(function (x) { return x.kind === 'strong'; })[0] || c;
     var cap = best === c ? 'What your choice can lead to' : 'Next time you could: ' + esc(best.label);
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
     return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
-      '<header class="cmp-head"><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
-      (mode === 'practice' ? runnerCard(activeStudent()) : '<p class="hint">Previews don’t unlock runs. <a href="#/student">Go to student practice</a></p>') +
+      '<header class="cmp-head"><p class="eyebrow">' + esc(s.title) + '</p><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
+      (mode === 'practice' ? runnerCard(activeStudent()) + achievements(activeStudent()) : '<p class="hint">Previews don’t unlock runs. <a href="#/student">Go to student practice</a></p>') +
       '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span>' +
         (c.kind === 'strong' ? '<span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span>'
           : '<span' + rd('complete') + '>' + w.sum + '</span><span class="cmp-better"><b' + rd('complete') + '>' + D.kind[c.kind].nextLabel + '</b><span' + rd('complete') + '>' + said(c.next) + '</span></span><span class="cmp-close"' + rd('complete') + '>' + said(c.close) + '</span>') +
@@ -1900,6 +1965,8 @@
     if (!play.sel || !s) return;
     if (play.mode === 'practice') {
       var st = activeStudent(), p = prog(st.id), r = p[s.id] || (p[s.id] = { tries: [], open: true });
+      // Starting another decision gives up any unused run.
+      if(p._runner)delete p._runner.pass;
       r.tries.push({ c: play.sel, at: new Date().toISOString() });
       save();
       if (live()) flush();
@@ -1913,7 +1980,7 @@
     if (!play.value) { var vb = document.getElementById('valuesBox'); if (vb) vb.scrollIntoView({ block: 'center' }); return; }
     if (play.mode === 'practice') {
       var st = activeStudent(), r = rec(st.id, play.id);
-      if (!r || !r.tries.length) return;
+      if (!r || !r.tries.length || r.tries.at(-1).note) return;
       r.tries[r.tries.length - 1].note = text;
       r.value = play.value;
       clockAdd();
@@ -1922,7 +1989,9 @@
       if (secs > 0) { r.tries[r.tries.length - 1].secs = secs; if (r.took == null) r.took = secs; }
       delete r.open;
       r.finishedAt = new Date().toISOString();
-      const runner = prog(st.id)._runner;
+      const runner = prog(st.id)._runner ||= {};
+      runner.pass=play.id;
+      r.tries.at(-1).reflectedAt=r.finishedAt;
       if (runner?.review === play.id) { delete runner.review; delete runner.extraReview; }
       if (sessionDone.indexOf(play.id) < 0) sessionDone.push(play.id);
       save();
@@ -2079,15 +2148,15 @@
       '</section>' +
       '<section class="panel"><div class="block-head"><h2>Assigned and waiting</h2><p>' + (queued.length ? 'Everything in ' + fn + '’s “Up next”: who assigned it, and whether ' + fn + ' has started it. Optional ones come last.' : 'Nothing is waiting right now.') + '</p></div>' +
         (queued.length ? '<ul class="waitlist">' + waitRows + '</ul>' : '<p class="empty">' + (done.length ? fn + ' has finished everything assigned. ' : '') + 'Use “Assign practice to ' + fn + '” to add a practice.</p>') + '</section>' +
+      fold('topics', 'Progress by topic', '<strong>' + topicsTouched + ' of ' + D.topics.length + '</strong> topics practiced so far.', '<ul class="tlist">' + byTopic + '</ul>') +
       fold('done', 'Completed practices',
         done.length ? '<strong>' + plural(done.length, 'practice') + '</strong> finished · last one ' + fmtDate(lastTry[lastTry.length - 1].at).toLowerCase() + '. Open to see each choice, what ' + fn + ' read, what ' + fn + ' wrote, and how long it took.' + avgTime(sid, done) : 'Nothing completed yet.',
         done.length ? '<div class="hists">' + done.map(function (s) { return historyItem(st, s, whoChip(s.id)); }).join('') + '</div>' : '<p class="empty">When ' + fn + ' finishes a practice, it appears here with the choice they made.</p>') +
       fold('choosing', 'How ' + fn + ' is choosing',
         done.length ? 'First picks: <strong>' + counts.strong + '</strong> “' + D.kind.strong.tag + '” · <strong>' + counts.mixed + '</strong> “' + D.kind.mixed.tag + '” · <strong>' + counts.risky + '</strong> “' + D.kind.risky.tag + '.” Open for what’s worth talking about.' : 'Shows up after ' + fn + ' finishes a practice.',
         snap) +
-      fold('topics', 'Progress by topic', '<strong>' + topicsTouched + ' of ' + D.topics.length + '</strong> topics practiced so far.', '<ul class="tlist">' + byTopic + '</ul>') +
-      runnerReport(st) +
       fold('assign', 'Assign practice to ' + fn, '<strong>Assign</strong> puts a practice in ' + fn + '’s “Up next.” <strong>Optional</strong> makes it available without requiring it. Tap again to remove.', assign, done.length + queued.length === 0)) +
+      runnerReport(st) +
       fold('settings', 'Grade level and voice', '<strong>' + gradeText(st) + '</strong> · Read-aloud voice: ' + esc(Voice.label(st.voice)) + '.',
         '<div class="set-grid"><label class="field"><span>Grade level</span><select id="setLevel" data-sid="' + sid + '">' + levelOptions(levelOf(st)) + '</select></label></div>' +
         '<p class="hint">Sets the reading level, wording, choices and reflection questions of every practice ' + fn + ' opens. Pick the level that fits how ' + fn + ' reads, even if it isn’t their school grade.</p>' +
@@ -2307,6 +2376,7 @@
     var mine = state.progress[st.id] || (state.progress[st.id] = {}), changed = false;
     list.forEach(function (x) {
       var p = x.progress || {};
+      if(p._runner && JSON.stringify(p._runner)!==JSON.stringify(mine._runner)){mine._runner=p._runner;changed=true;}
       Object.keys(p).forEach(function (id) {
         var a = mine[id], b = p[id];
         if (!b || !(b.tries || []).length) return;
@@ -2419,7 +2489,7 @@
   // Student responses omit the adult workspace version. Compare the fields students see.
   function sameAssignments(j) {
     if (MODE!=='student') return j.version===sync.version;
-    return j.doc?.students?.[0]?.runLimit===activeStudent()?.runLimit &&
+    return JSON.stringify(j.progress?.[WHO.sid]?._runner)===JSON.stringify(prog(WHO.sid)._runner) && j.doc?.students?.[0]?.runLimit===activeStudent()?.runLimit &&
       JSON.stringify(j.doc?.assigned?.[WHO.sid] || [])===JSON.stringify(assignedTo(WHO.sid));
   }
   function pollClass(r) {
@@ -2434,7 +2504,7 @@
       api('GET', '/api/state').then(function (j) {
         var now = route(), ae = document.activeElement;
         if (studentDashboard && (now.name!=='student' || now.a!==r.a || document.querySelector('.runner'))) { pollClass(now); return; }
-        if (j.status !== 200 || sync.busy || sync.timer || sameAssignments(j) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) { pollClass(now); return; }
+        if (j.status !== 200 || document.querySelector('.runner') || sync.busy || sync.timer || sameAssignments(j) || (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) { pollClass(now); return; }
         state = fromServer(j);
         if(studentDashboard) sync.me=JSON.stringify(meOf());
         render(true);
@@ -2907,6 +2977,20 @@
           }
         });
         break;
+      case 'buy-color': {
+        const st=activeStudent(),i=Number(el.dataset.color);
+        const [field,value,name,cost]=colors[i];
+        readMaker(document.getElementById('profileForm'));
+        ask({title:'Unlock '+name+'?',body:'Spend '+cost+' of your '+credits(st.id)+' credits. You can use this color any time.',ok:'Buy for '+cost,then(){
+          const account=prog(st.id)._runner ||= {};
+          const paid=account.paid ||= {};
+          if(!draft || activeStudent()!==st || paid['color'+i] || credits(st.id)<cost)return;
+          paid['color'+i]=cost;
+          draft.look[field]=value;
+          save();render(true);
+        }});
+        break;
+      }
       case 'preset':
         var pf = document.getElementById('profileForm'); if (!pf || !draft) return;
         readMaker(pf);

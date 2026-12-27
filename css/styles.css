@@ -1638,3 +1638,15 @@ body.on-board .top, body.on-board .foot, body.on-board .modebar { display: none;
   .invite-tools .btn { flex: 1 0 auto; }
   .play-code { flex-basis: 100%; }
 }
+.practice-track { display:flex; gap:8px 16px; align-items:center; flex-wrap:wrap; padding:14px 18px; border:1px solid var(--line-2); border-radius:18px; background:var(--card-lo); margin:14px 0; font-size:15px; color:var(--ink-2); }
+.practice-track strong { color:var(--hi); }
+.practice-board { margin-left:auto; text-align:left; }
+.practice-board[open] { flex-basis:100%; }
+.practice-board summary { cursor:pointer; color:var(--hi); font-weight:800; }
+.practice-board p { margin:10px 0; }
+.practice-board ol { max-height:220px; overflow:auto; padding:0; }
+.practice-board li { padding:6px 12px; display:flex; justify-content:space-between; border-radius:10px; }
+.practice-board .mine { background:#6458db; color:white; font-weight:bold; }
+.color-shop button { margin:4px; white-space:normal; }
+.color-shop i { width:22px; height:22px; border-radius:50%; }
+@media(max-width:540px){.practice-board{margin-left:0}}

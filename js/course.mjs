@@ -213,8 +213,22 @@ export function course(root, gear) {
   scene.add(stars,rain);
   const sparks=Array.from({length:10},()=>shape(scene,gold,0,0,0,.12,.12,.12,ball));
   const gateColors=[0x12c6a6,0xf44365].map(color=>new T.MeshLambertMaterial({color}));
-  const barriers=[hurdles,hurdles.clone(),hurdles.clone()];
-  scene.add(barriers[1],barriers[2]);
+  const cones=group(scene),drums=group(scene),crates=group(scene);
+  for(const x of [-.49,.49]){
+    shape(cones,navy,x,.06,0,.91,.12,.82);
+    for(let j=0;j<4;j++)shape(cones,j===2?white:0xff6721,x,.21+j*.2,0,.77-j*.17,.21,.77-j*.17);
+    for(let j=0;j<5;j++)shape(drums,j%2?gold:0xd63759,x,.095+j*.19,0,.86,.19,.78);
+  }
+  for(const h of [.65,1.95]){
+    shape(crates,0xb54134,0,h,0,1.88,1.26,1.1);
+    shape(crates,0xf4953f,0,h,.56,1.68,1.07,.04);
+    for(const side of [-1,1])shape(crates,0xffee90,0,h,.61,.14,1.85,.04).rotation.z=side*1.04;
+  }
+  const obstacles=Object.entries({hurdle:hurdles,cones,drums,crates}).map(([name,model])=>{
+    const copies=[model,model.clone(),model.clone()];
+    scene.add(copies[1],copies[2]);
+    return {name,copies};
+  });
   const orb=shape(scene,0xffefac,-13,12,-48,9,9,9,ball);
   orb.material.emissive.setHex(0xffbe55);
   // Reuse the sign textures, repainting once per choice gate.
@@ -298,10 +312,10 @@ export function course(root, gear) {
         arm.rotation.x=s*(y?.9:swing*.83);
         leg.rotation.x=s*(y?.68:gear[2]?.14:-swing*.78);
       });
-      barriers.forEach((barrier,i)=>{
-        barrier.visible=event.type==='jump' && i<event.lanes.length;
+      obstacles.forEach(({name,copies})=>copies.forEach((barrier,i)=>{
+        barrier.visible=event.object===name && i<event.lanes.length;
         if(barrier.visible)barrier.position.set(event.lanes[i]*2.2,0,d-event.at);
-      });
+      }));
       let count=0;
       for(const coin of event.coins){
         if(coin.at-d>53)break;
