@@ -174,10 +174,12 @@ The order of the three choices on screen is set per scenario, so the strong one 
 
 ### Campus Rush
 
-The student dashboard and completion screen show a game preview and the number of runs left. A new assignment or a completed reflection unlocks the daily allowance, even with other assignments waiting. Parents and teachers can turn runs off or set a daily limit of one to five. Extra completions and assignments do not reset that limit.
+The student dashboard and completion screen show Campus Rush. Each completed scenario and reflection unlocks one run when the runner is enabled.
 
-- Swipe sideways to switch lanes and up to jump. Arrow keys work on desktop.
-- The game uses recent Everyday Life choices, with assigned Everyday Life scenarios as a fallback. A rough choice ends the run and queues a reflection. A run earns up to three Courage Credits.
+- Swipe sideways to change lanes, up to jump over gaps and low obstacles, or down to slide under striped bars. Use the arrow keys or WASD on desktop. Space also jumps. Steer around tall crates and moving carts.
+- One shield absorbs the first obstacle crash. A second crash ends the run. Resuming keeps the same shield status. A rough choice at a decision gate ends the run and queues a reflection even with a shield.
+- The student's grade level sets the starting speed and spacing. Speed builds with distance, with occasional 10-second bursts. Gates come closer together on average. Obstacle clears and crashes adjust the pace during play and inform the next start.
+- A run earns up to three Courage Credits. Visit Shop from the runner menu or results to buy or equip gear.
 - The runner uses a 2D course if 3D is unavailable. Step 3 shows the outcome immediately.
 - Parents can remove their own pending practices from the child's profile without deleting reflection history.
 - Refreshing a practice restores the step and draft in the same tab. Use `#/runner` to try the runner with sample progress.
@@ -326,7 +328,7 @@ cache resets when content is added.
                        │ index.html                                                          │
                        │  config.js → art.js → data.js → topics-more.js → (content.js from   │
                        │  the DB, or data-faith/levels/packs from files) → audio/voices.js → │
-                       │  runner.js → qr.js → app.js                                           │
+                       │  rush-rules.js → runner.js → qr.js → app.js                           │
                        │                                                                     │
                        │  app.js: hash router, views as HTML strings, one state object,      │
                        │  read-aloud, talk-to-answer, sync to server (or localStorage)       │
@@ -384,7 +386,7 @@ signed-in user leads to `GET /api/state`, then `adult` or `student`.
 | `js/topics-more.js` | 57 | The 51 later topics |
 | `js/packs/*.js` | 56 files, 4.2 MB | One topic per file (51 later topics + 5 extensions of the first topics) |
 | `js/art.js` | 943 | SVG characters, scenes, choice and outcome pictures, presets, the character maker |
-| `js/runner.js`, `js/course.mjs` | — | Campus Rush gameplay and course rendering |
+| `js/rush-rules.js`, `js/runner.js`, `js/course.mjs` | — | Campus Rush gameplay and course rendering |
 | `js/qr.js` | 175 | QR code generator (ISO 18004, byte mode, level M, versions 1–10), no dependencies |
 | `audio/voices.js` | 9 | `CRAudio`: recorded voices list (empty until one is recorded) |
 | `audio/lines.json` | ~60k | Every sentence read aloud, `[key, text]` pairs, for the recorder |
@@ -416,7 +418,7 @@ Sibling folders outside the repo: `ChoiceLab_Prototype_Download` (the first prot
 ### Script order matters
 
 `config.js` → `art.js` → `data.js` → `topics-more.js` → `data-faith.js` → `levels-1..6.js` → packs →
-`audio/voices.js` → `runner.js` → `qr.js` → `app.js`.
+`audio/voices.js` → `rush-rules.js` → `runner.js` → `qr.js` → `app.js`.
 
 **When the server has a database**, `indexHtml()` rewrites the page before sending it. It removes
 `data-faith.js`, the `levels-*.js` files and every pack tag, and inserts `<script src="content.js">`

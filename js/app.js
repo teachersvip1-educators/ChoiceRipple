@@ -1534,7 +1534,7 @@
     const reason=st.runLimit===0?'Runner is turned off.':review?'Finish your review and reflection.':
       !ready?'Finish a scenario and reflection for one run.':'';
     const target=st.runLimit!==0 && reason && (openOne(st.id) || queue(st.id)[0]);
-    return {data,resume,target,pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
+    return {data,resume,target,level:levelOf(st),pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
   }
   function runnerCard(st, compact=false) {
     const r = runnerState(st);
@@ -1594,7 +1594,7 @@
       play=null;
       const next=openOne(st.id)||queue(st.id)[0];
       go(next?'#/practice/'+next:'#/student');
-    }, (id,token)=>claimRun(st.id,id,token));
+    }, (id,token)=>claimRun(st.id,id,token), e.target.id==='gearShop');
   });
   function viewStudent() {
     var st = activeStudent();

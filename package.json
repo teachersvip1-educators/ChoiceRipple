@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "admin": "node server/admin.js",
-    "test": "node server/test.js"
+    "test": "node --test server/rush-rules.test.js && node server/test.js"
   },
   "engines": {
     "node": ">=20"

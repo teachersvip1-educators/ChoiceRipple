@@ -175,7 +175,7 @@ export function course(root, gear) {
     shape(leg,pink,0,-.51,.13,.26,.1,.06);
     return {arm,leg,s};
   });
-  if(gear[2]) shape(hero,0x20f4db,0,-.02,0,.86,.13,1.55,ball);
+  const board=gear[2] && shape(scene,0x20f4db,0,0,0,.86,.13,1.55,ball);
   const shadow=shape(scene,0x303b55,0,.028,0,1.1,.015,.8,ball);
   const hurdles=group(scene);
   for(const s of [-1,1])shape(hurdles,navy,s*.87,.43,0,.12,.86,.14);
@@ -224,7 +224,25 @@ export function course(root, gear) {
     shape(crates,0xf4953f,0,h,.56,1.68,1.07,.04);
     for(const side of [-1,1])shape(crates,0xffee90,0,h,.61,.14,1.85,.04).rotation.z=side*1.04;
   }
-  const obstacles=Object.entries({hurdle:hurdles,cones,drums,crates}).map(([name,model])=>{
+  const gap=group(scene),slide=group(scene),moving=group(scene);
+  const beam=group(slide);
+  shape(gap,0x110e29,0,.046,0,2.21,.05,2.5);
+  for(const side of [-1,1]){
+    shape(gap,0xff5a35,0,.09,side*1.24,2.2,.09,.14);
+    shape(slide,navy,side,1.5,0,.11,3,.22);
+    shape(moving,navy,side*.68,.28,0,.46,.52,1,ball);
+    shape(moving,white,side*.68,.29,.49,.21,.21,.06,ball);
+  }
+  for(let j=-3;j<=3;j++){
+    shape(beam,j%2?0xffca27:navy,j*.28,1.61,0,.28,.84,.26);
+    shape(gap,j%2?gold:navy,j*.31,.1,1.25,.31,.08,.17);
+  }
+  shape(beam,0x15efff,0,1.16,0,2.1,.1,.28);
+  shape(moving,0x672ba8,0,1.21,0,1.86,1.55,.9);
+  shape(moving,0xf1246f,0,2.06,0,1.96,.24,1);
+  for(const side of [-1,1])for(const angle of [-1,1])
+    shape(moving,white,side*.57,1.26+angle*.16,.47,.52,.14,.04).rotation.z=-side*angle*.72;
+  const obstacles=Object.entries({hurdle:hurdles,cones,drums,crates,gap,slide,moving}).map(([name,model])=>{
     const copies=[model,model.clone(),model.clone()];
     scene.add(copies[1],copies[2]);
     return {name,copies};
@@ -286,7 +304,7 @@ export function course(root, gear) {
       orb.material.emissive.setHex(night?0xdeeaff:0xffbe55);
       build(i);
     },
-    draw(d,x,y,event,bonus,lane){
+    draw(d,x,y,event,bonus,lane,sliding){
       for(const {mesh,parts} of batches){
         parts.forEach(({m,i},j)=>{
 
@@ -297,8 +315,11 @@ export function course(root, gear) {
         mesh.instanceMatrix.needsUpdate=true;
       }
       const swing=Math.sin(d*1.45);
-      hero.position.set(x, y+.09+Math.abs(swing)*.08,0);
+      hero.position.set(x,sliding?-.42:y+.09+Math.abs(swing)*.08,0);
+      hero.rotation.x=sliding ? .92 : 0;
+      hero.position.z=sliding?-.63:0;
       hero.rotation.z=(x-lane*2.2)*.12;
+      if(board)board.position.set(x,sliding?.07:hero.position.y-.02,0);
       shadow.position.x=x;
       sparks.forEach((m,i)=>{
         m.visible=bonus>0;
@@ -309,12 +330,15 @@ export function course(root, gear) {
         }
       });
       limbs.forEach(({arm,leg,s})=>{
-        arm.rotation.x=s*(y?.9:swing*.83);
-        leg.rotation.x=s*(y?.68:gear[2]?.14:-swing*.78);
+        arm.rotation.x=sliding?-.9:s*(y?.9:swing*.83);
+        leg.rotation.x=sliding?.77:s*(y?.68:gear[2]?.14:-swing*.78);
       });
+      const positions=RushRules.positions(event,d);
       obstacles.forEach(({name,copies})=>copies.forEach((barrier,i)=>{
         barrier.visible=event.object===name && i<event.lanes.length;
-        if(barrier.visible)barrier.position.set(event.lanes[i]*2.2,0,d-event.at);
+        if(!barrier.visible)return;
+        barrier.position.set(positions[i]*2.2,0,d-event.at);
+        if(name==='slide')barrier.children[0].position.y=RushRules.barLift(event,d);
       }));
       let count=0;
       for(const coin of event.coins){
