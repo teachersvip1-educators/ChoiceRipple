@@ -1074,6 +1074,33 @@
   function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
   function backBtn(fallback, label) { return '<a class="back" data-act="back" href="' + esc(fallback) + '">' + ICON.back + ' ' + (label || 'Back') + '</a>'; }
 
+  function showVisitorDemos() { return !live() && !joinedDemo() && !PEEK; }
+
+  function alexReflection() {
+    const at = new Date().toISOString();
+    return {finishedAt:at, value:'Staying calm', tries:[{c:'walk', at,
+      note:'I can take a breath and walk away before I say something hurtful.'}]};
+  }
+
+  // Give each visitor a fresh Alex run without entering the classroom demo,
+  // selecting a student or saving any progress to an account.
+  function openVisitorRunner() {
+    const level='middle', library=D.scenariosForLevel(level);
+    const scenario=library.find(s=>s.id==='heated');
+    const pool=RushRules.topicPool(library,scenario,level,D.hasLevel);
+    const sample={heated:alexReflection(),_runner:{pass:scenario.id}};
+    function read(){
+      const data=sample._runner;
+      const spent=Object.values(data.paid||{}).reduce((sum,n)=>sum+n,0);
+      const total=CREDIT+(data.earned||0)-spent;
+      const left=sample.heated.finishedAt && data.pass===scenario.id ? 1 : 0;
+      return {demo:true,data,level,scenario,pool,total,left};
+    }
+    CRRunner.open(read,patch=>{sample._runner={...sample._runner,...patch};},()=>{
+      if(route().name==='runner')location.replace('#/');
+    },()=>null);
+  }
+
   function render(keepScroll) {
     Voice.stop();
     Talk.halt();
@@ -1082,6 +1109,12 @@
     clockAdd();
     if (gameNow) { gameNow.destroy(); gameNow = null; }
     var r = route(), html, nav = 'home', here = location.hash || '#/';
+    const visitorGame=r.name==='runner' && r.a==='demo' && !PEEK;
+    if(visitorGame){
+      // Render the home page behind the dialog, including for a direct link.
+      r={name:'home'};
+      here='#/';
+    }
     if (r.name === 'runner') {
       if (MODE === 'guest') { MODE='demo'; state=migrate(seed()); paintTheme(); }
       if (['demo','static'].includes(MODE) && !joinedDemo() && !PEEK) {
@@ -1092,9 +1125,7 @@
           sample.runnerSample = true;
           state.family.push(sample.id);
           state.assigned[sample.id] = [{id:'heated', by:'parent'},{id:'wronganswer',by:'parent'}];
-          const at = new Date().toISOString();
-          prog(sample.id).heated = {finishedAt:at, value:'Staying calm', tries:[{c:'walk', at,
-            note:'I can take a breath and walk away before I say something hurtful.'}]};
+          prog(sample.id).heated = alexReflection();
         }
         const demoProgress=prog(sample.id);
         if(!demoProgress._runner)demoProgress._runner={pass:'heated'};
@@ -1202,6 +1233,7 @@
     document.body.setAttribute('data-mode', MODE);
     if (!keepScroll) window.scrollTo(0, 0);
     gameIntoView();
+    if(visitorGame)openVisitorRunner();
     if (pendingAssign) {
       pendingAssign = false;
       var fa = document.getElementById('fold-assign');
@@ -1234,18 +1266,29 @@
     return '<a class="who-pick who-' + k + '" href="' + c.href + '"><span class="who-txt"><strong>' + c.t + '</strong><span>' + c.p + '</span></span>' + ICON.arrow + '</a>';
   }
   function viewHome() {
+    const visitor=showVisitorDemos();
     return '<div class="page">' +
+      (visitor ? '<section class="explore" aria-labelledby="explore-title">' +
+        '<h1 id="explore-title">Explore <span>ChoiceLabs</span></h1>' +
+        '<p>Try either experience for free. No account needed.</p>' +
+        '<div class="explore-options">' +
+          '<article>' + art('joke','art-card') +
+            '<h2>Preview a Scenario</h2><p>Explore a real-life situation, make a choice, and reflect.</p>' +
+            '<a class="btn" href="#/preview/joke">Try Scenario Demo</a></article>' +
+          runnerEntry(true) +
+        '</div><p class="demo-note">Demo progress and credits are for preview purposes only.</p></section>' : '') +
       '<section class="hero solo">' +
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' BUILD CONFIDENCE FOR REAL-LIFE CHOICES</p>' +
-          '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>' +
+          (visitor ? '<h2>Practice for real life</h2>' : '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>') +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="who3">' + whoCard('teacher') + whoCard('parent') + whoCard('code') + '</div>' +
-          (MODE === 'guest' ? '<p class="who3-login">Already have an account? <a href="#/login">Log in</a></p>' : '') + '</div>' +
+          (MODE === 'guest' ? '<p class="who3-login"><a href="#/student">Student sign-in</a> · <a href="#/pricing">See pricing</a></p>' : '') + '</div>' +
       '</section>' +
 
-      runnerEntry() +
+      (visitor ? '<a class="btn ghost" href="#/preview/newschool">Preview a faith-based scenario ' + ICON.arrow + '</a>' :
+      runnerEntry(false) +
       '<section class="block"><div class="block-head"><h2>Preview a practice</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
-        '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>' +
+        '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>') +
 
       '<div class="block-head how-head"><h2>See how it works</h2><p>Every practice has five short steps.</p></div>' +
       '<section class="steps3 five" aria-label="How a practice works">' +
@@ -1507,11 +1550,14 @@
       (locked ? '<span class="lockmsg">' + ICON.lock + ' Finish “' + esc(D.scenario(lock).title) + '” first</span>'
         : '<a class="btn small ' + (done ? 'ghost' : 'primary') + '" href="#/practice/' + s.id + '">' + (done ? 'Practice again' : started ? 'Keep going' : 'Start') + '</a>') + '</article>';
   }
-  function runnerEntry() {
-    const demo = (MODE === 'guest' || MODE === 'demo') && !joinedDemo() && !PEEK;
+  function runnerEntry(visitor) {
+    if(visitor)return '<article class="explore-game">' +
+      '<div><img src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road">' +
+        '<span>Play as Alex, who has already completed a sample reflection.</span></div>' +
+      '<h2>Campus Rush Demo</h2><p>Try the runner game using a sample student profile.</p>' +
+      '<a class="btn" href="#/runner/demo">Try Game Demo</a></article>';
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
-      (demo ? 'Play as Alex with one sample reflection already finished.' : 'Finish a scenario and its reflection to earn one run.') +
-      '</p></div><a class="btn sun" href="#/runner">' + (demo ? 'Try runner demo' : 'Go to runner') + '</a></section>';
+      'Finish a scenario and its reflection to earn one run.</p></div><a class="btn sun" href="#/runner">Go to runner</a></section>';
   }
   function runnerState(st) {
     const p = prog(st.id), data = p._runner || {};
@@ -1938,15 +1984,9 @@
   }
   /* 5 · Complete: a message for this scenario and this choice, credit, and the student's own words */
   function wrapUp(s) {
-    var c = choiceOf(s, play.sel), mode = play.mode, st = activeStudent();
-    var again = mode === 'practice' && !(play.first && doneList(st.id).length < 2);
-    var w = { c: c, value: play.value, note: play.note, total: mode === 'practice' ? credits(st.id) : null,
-      title: ['You made it through ' + (again ? 'another' : 'a'), 'real-life moment.'], sum: wrapLine(c.kind),
-      foot: 'Credits celebrate practice, not perfect answers.' };
-    if (mode === 'preview') { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'What a student earns for each finished practice. Nothing is saved in a preview.'; }
-    else if (play.first) { w.amount = '+' + CREDIT + ' Courage Credits'; w.why = 'Earned for practicing a thoughtful next step.'; }
-    else { w.amount = 'Practice complete'; w.why = 'You earned these the first time. Trying it again is practice too.'; }
-    return w;
+    const c=choiceOf(s,play.sel);
+    return {c,value:play.value,note:play.note,sum:wrapLine(c.kind),
+      total:play.mode==='practice'?credits(activeStudent().id):null};
   }
   function playComplete(s) {
     var w = wrapUp(s), c = w.c, mode = play.mode, nx = nextTarget(s);
@@ -1956,46 +1996,27 @@
     var best = c.kind === 'strong' ? c : s.choices.filter(function (x) { return x.kind === 'strong'; })[0] || c;
     var cap = best === c ? 'What your choice can lead to' : 'Next time you could: ' + esc(best.label);
     var away = mode === 'practice' ? '<a class="btn ghost" href="#/student">Return to assignments</a>' : '<a class="btn ghost" data-act="back" href="' + esc(lastPage) + '">Back to where you were</a>';
-    if(mode==='practice'){
-      const st=activeStudent();
-      return '<div class="page play complete receipt kind-'+c.kind+'">'+
-        '<header class="cmp-head"><p'+rd('complete')+'>'+esc(s.title)+' · 5/5</p><h1 class="step-title" id="completeTitle" tabindex="-1"'+rd('complete')+'>'+ICON.burst+' Practice complete!</h1></header>'+
-        '<div class="receipt-stack"><section class="reward-strip"><h2'+rd('complete')+'><span aria-hidden="true">★</span> '+(play.first?'+':'')+CREDIT+' Courage Credits</h2>'+
+    const preview=mode==='preview', st=preview?null:activeStudent();
+    return '<div class="page play complete receipt kind-'+c.kind+'">'+
+        '<header class="cmp-head"><p'+rd('complete')+'>'+esc(s.title)+' · 5/5</p><h1 class="step-title" id="completeTitle" tabindex="-1"'+rd('complete')+'>'+ICON.burst+(preview?' Scenario demo complete!':' Practice complete!')+'</h1></header>'+
+        '<div class="receipt-stack">'+(preview?
+        '<section class="reward-strip"><h2'+rd('complete')+'><span aria-hidden="true">★</span> '+CREDIT+' sample Courage Credits</h2>'+
+        '<p'+rd('complete')+'>Demo only. Your progress and credits aren’t saved.</p></section>'+
+        (PEEK?'':'<section class="run-card quick-run"><img src="/img/campus-rush.png" alt=""><div><h2>Campus Rush Demo</h2>'+
+        '<a class="btn demo-play" href="#/runner/demo">Try Game Demo</a></div></section>'):
+        '<section class="reward-strip"><h2'+rd('complete')+'><span aria-hidden="true">★</span> '+(play.first?'+':'')+CREDIT+' Courage Credits</h2>'+
         '<p>'+(play.first?'Earned for your reflection.':'Already earned on your first try.')+' <b>Balance '+w.total+'</b></p>'+
         '<p>'+(hit?'Badge earned · '+ms.badge:ms.next?earned+' / '+ms.next[0]+' to <b>'+ms.next[1]+'</b>':'All badges earned')+'</p>'+
         '<progress aria-label="Badge progress" max="'+(ms.next?.[0]||earned)+'" value="'+earned+'"></progress></section>'+
-        (st.runLimit===0?'':runnerCard(st,true))+'</div>'+
+        (st.runLimit===0?'':runnerCard(st,true)))+'</div>'+
         '<section class="reflection-strip"><div><h2>Your reflection</h2>'+speakBtn('complete','Listen')+'</div>'+
         '<p'+rd('complete')+'>You chose <b>'+esc(c.label)+'</b></p>'+
         (w.value?'<p'+rd('complete')+'>What mattered · <b>'+esc(w.value)+'</b></p>':'')+
-        '<details><summary>Read your reflection</summary><p>'+esc(w.note)+'</p></details>'+
+        (!preview||w.note?'<details><summary>Read your reflection</summary><p>'+esc(w.note)+'</p></details>':'<p>You skipped the reflection in this demo.</p>')+
         '<details><summary>See possible outcome</summary><p'+rd('complete')+'>'+w.sum+' '+(c.kind==='strong'?'':D.kind[c.kind].nextLabel+' '+said(c.next)+' ')+said(c.close)+'</p>'+
         (s.verse?verseLink(s):'')+'<figure class="cmp-fig"><span class="art art-hero">'+A.effectPic(s,best,lookNow,'Possible outcome')+'</span><figcaption>'+cap+'</figcaption></figure></details>'+
         '<p id="voiceStatus" class="voice-status" role="status"></p></section>'+
-        achievements(st)+'<div class="receipt-actions"><a class="btn primary" href="'+nx.href+'">'+nx.label+' '+ICON.arrow+'</a>'+away+'</div></div>';
-    }
-    return '<div class="page play complete kind-' + c.kind + '">' + playTop(mode, 6) +
-      '<header class="cmp-head"><p class="eyebrow">' + esc(s.title) + '</p><h1 class="cmp-title step-title" id="completeTitle" tabindex="-1"' + rd('complete') + '>' + ICON.burst + w.title[0] + ' <em>' + w.title[1] + '</em></h1></header>' +
-      (mode === 'practice' ? runnerCard(activeStudent()) + achievements(activeStudent()) : '<p class="hint">Previews don’t unlock runs. <a href="#/student">Go to student practice</a></p>') +
-      '<div class="readbox cmp-box"><p class="cmp-sum"><span class="cmp-chose"' + rd('complete') + '>You chose: <strong>' + esc(c.label) + '</strong>' + (/[.!?”’"]$/.test(c.label) ? '' : '.') + '</span>' +
-        (c.kind === 'strong' ? '<span' + rd('complete') + '>' + w.sum + ' ' + said(c.close) + '</span>'
-          : '<span' + rd('complete') + '>' + w.sum + '</span><span class="cmp-better"><b' + rd('complete') + '>' + D.kind[c.kind].nextLabel + '</b><span' + rd('complete') + '>' + said(c.next) + '</span></span><span class="cmp-close"' + rd('complete') + '>' + said(c.close) + '</span>') +
-        '</p></div>' + (s.verse ? '<p class="verse-row">Scripture for this moment ' + verseLink(s) + '</p>' : '') +
-      '<p class="cmp-listen">' + speakBtn('complete', 'Listen') + '</p>' +
-      '<figure class="cmp-fig"><span class="art art-hero">' + A.effectPic(s, best, lookNow, 'Picture: ' + (best === c ? 'what your choice can lead to' : 'what a stronger step can lead to')) + '</span><figcaption>' + cap + '</figcaption></figure>' +
-      '<section class="credit" aria-label="Courage Credits"><span class="sparks" aria-hidden="true">' + ICON.sparks + '</span><span class="sparks r" aria-hidden="true">' + ICON.sparks + '</span>' +
-        '<p class="credit-amt"' + rd('complete') + '>' + w.amount + '</p><p class="credit-why"' + rd('complete') + '>' + w.why + '</p>' +
-        (w.total != null ? '<p class="credit-total"' + rd('complete') + '>Your total: ' + w.total + '</p>' : '') +
-        (hit ? '<p class="credit-badge"><span aria-hidden="true">' + BADGE + '</span><span' + rd('complete') + '>Badge earned: <strong>' + ms.badge + '</strong>!</span></p>'
-          : ms && ms.next ? '<p class="credit-next">' + ms.left + ' more to earn the <b>' + ms.next[1] + '</b> badge.</p>' : '') + '</section>' +
-      '<section class="yours">' + ICON.bubble + '<div class="yours-main"><h2' + rd('complete') + '>Your reflection</h2>' +
-        (w.note ? '<p class="yours-text"' + rd('complete') + '>' + esc(w.note) + '</p>' : '<p class="yours-text muted">Students see their own written reflection here.</p>') +
-        (w.value ? '<p class="yours-value"' + rd('complete') + '>What mattered most to you: <strong>' + esc(w.value) + '</strong></p>' : '') + '</div></section>' +
-      '<p id="voiceStatus" class="voice-status" role="status" aria-live="polite"></p>' +
-      '<div class="cmp-actions"><a class="btn primary big" href="' + nx.href + '"><span>' + nx.label + '<small>' + esc(nx.sub) + '</small></span>' + ICON.arrow + '</a>' + away + '</div>' +
-      '<p class="cmp-foot"><span' + rd('complete') + '>' + w.foot + '</span></p>' +
-      (mode === 'preview' ? '<p class="after-note">Like it? <a href="#/student">Start practicing as a student</a> to save progress.</p>' : '') +
-    '</div>';
+        (preview?'':achievements(st))+'<div class="receipt-actions"><a class="btn primary" href="'+nx.href+'">'+nx.label+' '+ICON.arrow+'</a>'+away+'</div></div>';
   }
   function commitChoice() {
     var s = D.scenario(play.id);

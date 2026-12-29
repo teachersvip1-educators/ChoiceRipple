@@ -288,9 +288,10 @@
   }
   function open(read,write,refresh,claim,shopOnly=false){
     if(document.querySelector('.runner')) return;
+    const demo=!!read().demo;
     const root=document.createElement('dialog');
     root.className='runner';
-    root.setAttribute('aria-label','ChoiceLabs Runner');
+    root.setAttribute('aria-label',demo?'Campus Rush Demo':'ChoiceLabs Runner');
     document.body.append(root);
     root.showModal();
     // A mobile browser can suppress the next compatibility click after a swipe.
@@ -328,7 +329,7 @@
       root.oncancel=e=>{e.preventDefault();back();};
       root.innerHTML=`<article class="rush-shop">
         <small>Campus Rush</small><h1>Shop</h1>
-        <p>${total} credits available</p>
+        <p>${total} ${demo?'sample ':''}credits available</p>
         <div class="stats">${items.map((name,i)=>`<button data-item="${i}" ${!owned[i] && total<prices[i]?'disabled':''} ${owned[i]?'aria-pressed="'+gear[i]+'"':''}><i aria-hidden="true">${icons[i]}</i>${name}<small>${owned[i]?(gear[i]?'✓ On':'Equip'):'Buy ★ '+prices[i]}</small></button>`).join('')}</div>
         <p>Earn 20 credits per new scenario and up to 3 per run.</p>
         <button class="launch">${shopOnly?'Back to Practice':'Back to '+(back===menu?'Campus Rush':'Results')}</button>
@@ -368,7 +369,7 @@
             <progress aria-label="${items[next]} credits" value="${Math.min(total,prices[next])}" max="${prices[next]}"></progress>
           </div>
         </div>`}
-        <button class="launch">Back to Practice <span aria-hidden="true">→</span></button>
+        <button class="launch">${demo?"Back to demos":"Back to Practice"} <span aria-hidden="true">→</span></button>
         <button class="visit-shop">Visit Shop</button>
       </article>`;
       root.querySelector('.exit').onclick=root.querySelector('.launch').onclick=close;
@@ -391,11 +392,11 @@
           <path stroke="#ffeb99" stroke-width="3" stroke-dasharray="6 4" d="M196 81L165 112M204 81L235 112"/>
           <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
         </svg>
-        <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>Campus Rush</h1>
+        <small>${demo?'ChoiceLabs · Playing as Alex':'ChoiceLabs &nbsp; / &nbsp; Endless runner'}</small><h1>Campus Rush${demo?' Demo':''}</h1>
         <p>Jump gaps, slide under bars and dodge crates. Pick a side at each gate. Stay in the middle for more reading time.</p>
         <div class="rush-score">${resume?.state?.crashes?'Shield used. The next crash ends this run.':'One shield saves you from your first crash.'}</div>
         <div class="stats"><strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>↓<small>Slide</small></strong></div>
-        <p>Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
+        <p>${demo?'Alex has completed a sample reflection. Demo credits are for preview only.':`Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left`}</p>
         <div class="rush-audio"><button class="sound-switch"></button><button class="sound-test">Test sound</button></div>
         <button class="launch">${left?(data.checkpoint?'Resume run':'Start run'):data.review?'Review this scenario':'Back to practice'}</button>
         <p>${reason || 'Swipe or use the arrow keys. Space also jumps. Best score · '+Number(data.high||0).toLocaleString()}</p>
@@ -442,7 +443,7 @@
         }
         const id=r.scenario.id;
         const token=r.resume?r.data.checkpoint.token:crypto.getRandomValues(new Uint32Array(4)).join('-');
-        if(!r.resume)try{sessionStorage.setItem('rush:'+token,'{}');}catch{}
+        if(!demo && !r.resume)try{sessionStorage.setItem('rush:'+token,'{}');}catch{}
         const unavailable=r.resume?null:await claim(id,token);
         if(!root.open){world.dispose();return;}
         if(unavailable){
@@ -532,7 +533,7 @@
           reached.add(event.card.id);
         }
         // A refresh replays this approach, with the same lanes, shield and burst timer.
-        try{sessionStorage.setItem(checkpointKey,JSON.stringify({d,score,correct,collected,hops,lane,state,event,reached:[...reached]}));}catch{}
+        if(!demo)try{sessionStorage.setItem(checkpointKey,JSON.stringify({d,score,correct,collected,hops,lane,state,event,reached:[...reached]}));}catch{}
         event.coins=coins;
         const {type,object}=event;
         prompt.classList.remove('act-now');
@@ -644,7 +645,7 @@
         sound.end();
         const distance=Math.floor(d);
         const recent=[{at:new Date().toISOString(),distance,correct,hops,clears:state.clears,crashes:state.crashes,review,topics:[...reached],deck:state.deck},...(data.recent||[])].slice(0,5);
-        try{sessionStorage.removeItem(checkpointKey);}catch{}
+        if(!demo)try{sessionStorage.removeItem(checkpointKey);}catch{}
         write({checkpoint:null,high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
           correct:(data.correct||0)+correct,review,recent});
         menu({distance,correct,reward:reward(),record:distance>(data.best||0)});

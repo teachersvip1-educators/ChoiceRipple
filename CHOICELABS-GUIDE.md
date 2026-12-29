@@ -48,7 +48,7 @@ first day at a new school. The student:
 **Parents and teachers** create student profiles, assign practices, and follow progress: which choices
 a student made, what they wrote, how long it took, and how a whole class is choosing on each scenario.
 
-- **Product name:** ChoiceLabs (with the s). Tagline on the front page: *BUILD CONFIDENCE FOR REAL-LIFE CHOICES*.
+- **Product name:** ChoiceLabs (with the s). The visitor homepage opens with **Explore ChoiceLabs**.
 - **Live site:** <https://mychoicelabs.com>, hosted on Railway.
 - **Repository:** GitHub `ano4l/ChoiceRipple`. GitHub reports it moved to `teachersvip1-educators/ChoiceRipple`, and pushes to the old address still work. All work happens on `main`.
 - **Local folder:** `ChoiceLab\ChoiceRipple`. The folder, the repository and the browser storage key still use the older working names (ChoiceRipple, ChoiceLab) on purpose, so existing links and saved progress keep working. Do not rename them.
@@ -72,13 +72,14 @@ a student made, what they wrote, how long it took, and how a whole class is choo
 
 The front page (`viewHome` in `js/app.js`) shows, in order:
 
-1. **Hero:** the eyebrow "BUILD CONFIDENCE FOR REAL-LIFE CHOICES", the headline "Practice what to do in real-life situations, before or after they happen", a short paragraph, and three big entry cards:
+1. **Explore ChoiceLabs** offers two independent demos without an account. **Try Scenario Demo** opens the five-step Everyday Life preview. **Try Game Demo** opens Campus Rush as Alex with a completed sample reflection. Each game visit starts fresh and uses sample credits only.
+2. **Practice for real life** introduces three ways to get started.
    - **I'm a teacher:** make a class, and students join with a code.
    - **I'm a parent:** add your child, then practice together on this device.
    - **I have a code:** for students with a code from a teacher or parent.
 
-   Under the cards: "Already have an account? Log in".
-2. **Preview a practice:** two free sample cards (`D.featured = ['joke', 'newschool']`, one Everyday Life and one Faith-based), each with a **Try this practice** button. No sign-in, and nothing is saved.
+   Student sign-in and pricing links appear below these cards. Log in is available in the header.
+   A separate link opens the free faith-based scenario preview. Both scenario previews finish with a stacked summary and a link to the game demo.
 3. **See how it works:** the five steps of a practice.
 4. **Library teaser:** "568 scenarios across 63 topics", topic chips by section, and **Browse the full library**.
 
@@ -183,7 +184,7 @@ The student dashboard and completion screen show Campus Rush. Each completed sce
 - A run earns up to three Courage Credits. Visit Shop from the runner menu or results to buy or equip gear.
 - The runner uses a 2D course if 3D is unavailable. Step 3 shows the outcome immediately.
 - Parents can remove their own pending practices from the child's profile without deleting reflection history.
-- Refreshing a practice restores the step and draft in the same tab. Use `#/runner` to try the runner with sample progress.
+- Refreshing a practice restores the step and draft in the same tab. Use `#/runner/demo` to open the independent visitor demo. The original `#/runner` link opens the student runner dashboard.
 
 ### Credits and badges
 
@@ -467,6 +468,7 @@ Hash routes, parsed by `route()` into `{ name, a, b, c }`, and drawn by `render(
 |---|---|
 | `#/` | `viewHome` |
 | `#/library` | `viewLibrary` (one bar per topic, search box, level switcher) |
+| `#/runner/demo` | Opens Campus Rush with Alex’s sample reflection and temporary progress. |
 | `#/preview/<id>` | `viewPlay(id, 'preview')`: practice without saving. Gated by `membersOnlyPreviews` except the featured two. |
 | `#/student` | `viewStudent` (or the picker or sign-in, depending on mode and switches) |
 | `#/student/code` | `viewCode`: "I have a code" (5 characters asks for a first name, 6 asks for a PIN) |
