@@ -541,10 +541,14 @@
         if(type==='gate'){
           if(correct%2===1 && state.burst<=0)inspire();
           cue(340,580,.18);
-          prompt.innerHTML='<span></span><em></em><strong></strong><div><b></b><b></b></div>';
-          prompt.firstChild.textContent=event.situation;
-          prompt.querySelector('em').textContent=event.idea;
-          prompt.querySelector('strong').textContent=event.question;
+          const brief=RushRules.quickGate(event,pool.find(s=>s.id===event.card.id),level);
+          // The road signs and the prompt must use the same answers.
+          event.labels=brief.labels;
+          prompt.innerHTML='<button class="story" aria-label="Pause and read full story">Story</button><span></span><em></em><strong></strong><div><b></b><b></b></div>';
+          prompt.querySelector('.story').onclick=toggle;
+          prompt.querySelector('span').textContent=brief.title;
+          prompt.querySelector('em').textContent=brief.idea;
+          prompt.querySelector('strong').textContent=brief.question;
           prompt.querySelectorAll('b').forEach((el,i)=>{
             el.textContent=(i?'':'← ')+event.labels[i]+(i?' →':'');
             el.className=event.good===i?'helpful':'rough';
@@ -596,6 +600,11 @@
           const box=document.createElement('article');
           box.innerHTML='<h1>Paused</h1><button class="launch">Resume</button>'+
             (fallback?'':'<button class="basic">Switch to simple graphics</button>')+'<button class="quit">End run</button>';
+          if(event.type==='gate'){
+            const story=document.createElement('p');
+            story.textContent=[event.situation,event.idea,event.question].filter(Boolean).join(' ');
+            box.querySelector('h1').after(story);
+          }
           if(!fallback)box.querySelector('.basic').onclick=()=>{basic();toggle();};
           root.append(box);box.querySelector('.launch').onclick=toggle;
           box.querySelector('.quit').onclick=()=>finish();

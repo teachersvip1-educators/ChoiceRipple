@@ -120,6 +120,27 @@ const RushRules = (() => {
     return {situation:s.text,question,idea,labels};
   }
 
+  // Short action cues for the conflict course. Full practice wording stays
+  // available from the story button, including on a resumed gate.
+  const quickConflict={
+    heated:['Dev bumps you and laughs.', 'Breathe and walk away', 'Yell back at Dev'],
+    blamed:['Kenji blames you for losing.', 'Talk after cooling down', 'Blame him back'],
+    takeover:['Zoe takes over the project.', 'Share the work', 'Argue about who’s boss'],
+    missingpart:['Andre hasn’t finished his part.', 'Ask what’s wrong', 'Blame him for failing'],
+    'conflict-afterschool':['Marcus wants to fight after school.', 'Tell a teacher now', 'Meet him to fight'],
+    'conflict-backup':['Theo wants you to join a fight.', 'Get help with Theo', 'Join the fight']
+  };
+  function quickGate(event,scenario,level){
+    const brief=quickConflict[scenario.id];
+    if(!brief)return {title:scenario.title,question:event.question,idea:event.idea,labels:event.labels};
+    const [title,help,risk]=brief;
+    if(event.card.form==='choose'){
+      return {title,question:level==='early'?'What do you do?':'What’s your move?',idea:'',
+        labels:event.good?[risk,help]:[help,risk]};
+    }
+    return {title,question:event.question,idea:event.card.form==='strong'?help:risk,labels:event.labels};
+  }
+
   function challenge(state,d,lane,pool,level){
     if(d>=state.burstAt && state.burst<=0){
       state.burst=10;
@@ -183,6 +204,6 @@ const RushRules = (() => {
     if(!crash){state.clears++;return 'clear';}
     return ++state.crashes===1?'shield':'end';
   }
-  return {create,pace,advance,topicPool,gateContent,challenge,barLift,positions,resolve};
+  return {create,pace,advance,topicPool,gateContent,quickGate,challenge,barLift,positions,resolve};
 })();
 if(typeof module!=='undefined')module.exports=RushRules;
