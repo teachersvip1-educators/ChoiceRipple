@@ -392,7 +392,7 @@
           <path fill="#bbff75" d="M217 14L182 49H199L186 74 224 37H206Z"/>
         </svg>
         <small>ChoiceLabs &nbsp; / &nbsp; Endless runner</small><h1>Campus Rush</h1>
-        <p>Jump gaps, slide under bars and dodge crates. Choose the helpful response at each gate.</p>
+        <p>Jump gaps, slide under bars and dodge crates. Pick a side at each gate. Stay in the middle for more reading time.</p>
         <div class="rush-score">${resume?.state?.crashes?'Shield used. The next crash ends this run.':'One shield saves you from your first crash.'}</div>
         <div class="stats"><strong>← →<small>Move</small></strong><strong>↑<small>Jump</small></strong><strong>↓<small>Slide</small></strong></div>
         <p>Best run · ${data.best||0} m &nbsp; / &nbsp; ${left} run${left===1?"":"s"} left</p>
@@ -440,7 +440,7 @@
           root.querySelector('canvas')?.remove();
           world=canvasCourse(root,gear);prepare();
         }
-        const id=r.pool[0].id;
+        const id=r.scenario.id;
         const token=r.resume?r.data.checkpoint.token:crypto.getRandomValues(new Uint32Array(4)).join('-');
         if(!r.resume)try{sessionStorage.setItem('rush:'+token,'{}');}catch{}
         const unavailable=r.resume?null:await claim(id,token);
@@ -471,13 +471,18 @@
       'Today is another chance.', 'You have more than one way forward.', 'Be patient with yourself.'
     ];
     function play(r,gear,token){
-      const {data,pool}=r;
+      const {data,pool,scenario,level}=r;
       const checkpointKey='rush:'+token;
-      if(!r.resume)write({pass:null,checkpoint:{id:pool[0].id,token},count:(data.count||0)+1});
+      if(!r.resume)write({pass:null,checkpoint:{id:scenario.id,token},count:(data.count||0)+1});
       const meters=root.querySelector('#meters'),stars=root.querySelector('#stars'),prompt=root.querySelector('.prompt');
       let d=0,lane=0,x=0,y=0,jump=0,correct=0,collected=0,last=0,paused=false,slide=0;
       let score=0,quotes=[],lastQuote;
       const state=r.resume?.state || RushRules.create(r.level,data.recent);
+      const reached=new Set(r.resume?.reached||[]);
+      if(!state.deck){
+        const previous=data.recent?.find(run=>run.deck?.topic===scenario.topic);
+        if(previous)state.deck={...previous.deck,used:previous.deck.used.slice(),recent:previous.deck.recent.slice()};
+      }
       root.oncancel=e=>{e.preventDefault();if(!paused)toggle();};
       const combo=root.querySelector('.combo');
       const districts=['School Hall','Rainbow Playground','Maple Street','Stadium Track','Pine Forest','Jungle Trail'];
@@ -512,18 +517,33 @@
         cheer(lastQuote,2250);
       }
       function next(saved){
-        const scenario=pool[0];
-        event=saved || RushRules.challenge(state,d,lane,scenario);
+        event=saved || RushRules.challenge(state,d,lane,pool,level);
+        if(event.type==='gate'){
+          // A lane chosen to dodge an obstacle must never answer a new question.
+          lane=0;
+          if(saved){
+            // Old saves lack a card. Rebuild from the current grade's wording.
+            if(!pool.some(s=>s.id===event.card?.id)){
+              const original=pool.find(s=>s.id===scenario.id)||pool[0];
+              event.card={id:original.id,form:'choose'};
+            }
+            Object.assign(event,RushRules.gateContent(pool,event.card,level,event.good));
+          }
+          reached.add(event.card.id);
+        }
         // A refresh replays this approach, with the same lanes, shield and burst timer.
-        try{sessionStorage.setItem(checkpointKey,JSON.stringify({d,score,correct,collected,hops,lane,state,event}));}catch{}
+        try{sessionStorage.setItem(checkpointKey,JSON.stringify({d,score,correct,collected,hops,lane,state,event,reached:[...reached]}));}catch{}
         event.coins=coins;
         const {type,object}=event;
         prompt.classList.remove('act-now');
+        prompt.classList.toggle('gate-question',type==='gate');
         if(type==='gate'){
           if(correct%2===1 && state.burst<=0)inspire();
           cue(340,580,.18);
-          prompt.innerHTML='<span></span><div><b></b><b></b></div>';
-          prompt.firstChild.textContent=scenario.title;
+          prompt.innerHTML='<span></span><em></em><strong></strong><div><b></b><b></b></div>';
+          prompt.firstChild.textContent=event.situation;
+          prompt.querySelector('em').textContent=event.idea;
+          prompt.querySelector('strong').textContent=event.question;
           prompt.querySelectorAll('b').forEach((el,i)=>{
             el.textContent=(i?'':'← ')+event.labels[i]+(i?' →':'');
             el.className=event.good===i?'helpful':'rough';
@@ -623,7 +643,7 @@
         stop();
         sound.end();
         const distance=Math.floor(d);
-        const recent=[{at:new Date().toISOString(),distance,correct,hops,clears:state.clears,crashes:state.crashes,review,topics:[pool[0].id]},...(data.recent||[])].slice(0,5);
+        const recent=[{at:new Date().toISOString(),distance,correct,hops,clears:state.clears,crashes:state.crashes,review,topics:[...reached],deck:state.deck},...(data.recent||[])].slice(0,5);
         try{sessionStorage.removeItem(checkpointKey);}catch{}
         write({checkpoint:null,high:Math.max(data.high||0,score),best:Math.max(data.best||0,distance),earned:(data.earned||0)+reward(),
           correct:(data.correct||0)+correct,review,recent});
@@ -684,7 +704,7 @@
             }
           }else{
             if(!lane){d=event.at-4;return;}
-            if((lane>0?1:0)!==event.good)return finish(pool[0].id);
+            if((lane>0?1:0)!==event.good)return finish(event.card.id);
             correct++;cue(575,1260,.3);award(100);
           }
           next();

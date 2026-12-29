@@ -1528,20 +1528,25 @@
       id=Object.keys(p).filter(k=>p[k]?.finishedAt>last && p[k]?.tries?.at(-1)?.note && D.scenario(k))
         .sort((a,b)=>p[b].finishedAt.localeCompare(p[a].finishedAt))[0];
     }
-    const scenario=id && D.scenario(id);
+    const level=levelOf(st);
+    const library=D.scenariosForLevel(level);
+    const scenario=id && library.find(s=>s.id===id);
     const ready=scenario && isDone(st.id,scenario.id) && p[scenario.id].tries.at(-1)?.note;
+    // The original reflection authorizes the run. Only the gate content rotates.
+    const pool=ready ? RushRules.topicPool(library,scenario,level,D.hasLevel) : [];
     const review=data.review && D.scenario(data.review);
     const reason=st.runLimit===0?'Runner is turned off.':review?'Finish your review and reflection.':
-      !ready?'Finish a scenario and reflection for one run.':'';
+      !ready?'Finish a scenario and reflection for one run.':
+      !pool.length?'No questions available for this grade yet.':'';
     const target=st.runLimit!==0 && reason && (openOne(st.id) || queue(st.id)[0]);
-    return {data,resume,target,level:levelOf(st),pool:ready?[scenario]:[],left:reason?0:1,reason,total:credits(st.id)};
+    return {data,resume,target,level,scenario,pool,left:reason?0:1,reason,total:credits(st.id)};
   }
   function runnerCard(st, compact=false) {
     const r = runnerState(st);
     if(compact && r.left)return '<section class="run-card quick-run"><img src="/img/campus-rush.png" alt=""><div><small>Optional · 1 run</small><h2>Campus Rush</h2><button class="btn" id="runOpen"><span aria-hidden="true">▶</span> '+(r.resume?'Resume run':'Play game')+'</button></div></section>';
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>' + (st.runnerSample ? 'Runner demo · Sample progress' : 'ChoiceLabs Runner') +
       '</small><h2>Campus Rush' + (r.left ? ' unlocked!' : '') + '</h2>' +
-      (r.reason || (r.resume?'Run in progress · ':'1 run · ') + esc(r.pool[0].title)) +
+      (r.reason || (r.resume?'Run in progress · ':'1 run · ') + esc(D.topic(r.scenario.topic).name)) +
       '</div>' + (r.target ? '<a class="btn sun" href="#/practice/' + esc(r.target) + '">' +
         (r.data.review ? 'Start review' : 'Continue practice') + '</a>' :
         '<button class="btn sun" id="runOpen" ' + (r.reason ? 'disabled>Locked' : r.resume?'>Resume run':'>Play Campus Rush') + '</button>') +

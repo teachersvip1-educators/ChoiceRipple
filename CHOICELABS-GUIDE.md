@@ -179,6 +179,7 @@ The student dashboard and completion screen show Campus Rush. Each completed sce
 - Swipe sideways to change lanes, up to jump over gaps and low obstacles, or down to slide under striped bars. Use the arrow keys or WASD on desktop. Space also jumps. Steer around tall crates and moving carts.
 - One shield absorbs the first obstacle crash. A second crash ends the run. Resuming keeps the same shield status. A rough choice at a decision gate ends the run and queues a reflection even with a shield.
 - The student's grade level sets the starting speed and spacing. Speed builds with distance, with occasional 10-second bursts. Gates come closer together on average. Obstacle clears and crashes adjust the pace during play and inform the next start.
+- Gates rotate through situations in the reflected topic at the student's grade level. After seeing every situation, students evaluate suggested responses. The center lane waits for a choice. An incorrect answer queues the specific situation for review.
 - A run earns up to three Courage Credits. Visit Shop from the runner menu or results to buy or equip gear.
 - The runner uses a 2D course if 3D is unavailable. Step 3 shows the outcome immediately.
 - Parents can remove their own pending practices from the child's profile without deleting reflection history.

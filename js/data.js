@@ -845,6 +845,7 @@
     /* the free previews on the home page: one everyday scenario and one faith-based one */
     featured: ['joke', 'newschool'],
     topic: function (id) { return TOPICS.filter(function (t) { return t.id === id; })[0]; },
+    scenariosForLevel: listFor,
     scenario: function (id) { return listFor(levelNow).filter(function (s) { return s.id === id; })[0]; }
   };
   Object.defineProperty(global.CRData, 'scenarios', { get: function () { return listFor(levelNow); } });

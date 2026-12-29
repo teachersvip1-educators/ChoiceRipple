@@ -36,19 +36,101 @@ const RushRules = (() => {
     state.burst-=boosted;
     return d+speed*boosted+base*(dt-boosted);
   }
-  function challenge(state,d,lane,scenario){
+  function topicPool(library,source,level,hasLevel){
+    return library.filter(s=>s.topic===source.topic &&
+      (hasLevel(s.id,level) || level==='high' || level==='adult') &&
+      s.text && s.ask && ['strong','risky'].every(k=>s.choices.some(c=>c.kind===k && c.label)));
+  }
+
+  // Each row pairs a question with the judgments for a helpful and a risky action.
+  const judgments={
+    early:[
+      ['Would this help?', 'Yes', 'No'],
+      ['Is this a good plan?', 'Keep it', 'Try a new plan'],
+      ['What would you tell a friend?', 'Try it', 'Pick another way'],
+      ['What might happen?', 'Things get better', 'Things get worse']
+    ],
+    upper:[
+      ['How could this turn out?', 'It could help', 'It could make things worse'],
+      ['Would you tell a friend to try this?', 'Yes, try it', 'No, try another way'],
+      ['Is this a good next step?', 'Go ahead', 'Stop and rethink'],
+      ['What would you do with this plan?', 'Keep it', 'Change it']
+    ],
+    middle:[
+      ['How might this affect the situation?', 'It could help', 'It could make things harder'],
+      ['Would you recommend this to a friend?', 'Yes, try it', 'No, find another way'],
+      ['Is this a good next step?', 'Go ahead', 'Pause and rethink'],
+      ['What feedback would you give?', 'That could work', 'That could backfire']
+    ],
+    high:[
+      ['What impact would this response likely have?', 'It would help', 'It could make things worse'],
+      ['Would you recommend this approach to a peer?', 'Recommend it', 'Suggest an alternative'],
+      ['How would you assess this decision?', 'Constructive', 'Likely to backfire'],
+      ['Would you follow through with this plan?', 'Proceed', 'Reconsider']
+    ],
+    adult:[
+      ['How would you assess this response?', 'Constructive', 'Likely to make things worse'],
+      ['What advice would you give someone considering this?', 'Follow through', 'Consider another approach'],
+      ['Is this an effective way forward?', 'Yes, proceed', 'No, reconsider'],
+      ['What outcome would you anticipate?', 'A step toward resolution', 'Further difficulties']
+    ]
+  };
+
+  // Deal every situation once before starting another round. Keep recent cards
+  // out of the first part of the next round, even across two short runs.
+  function drawGate(state,pool){
+    const topic=pool[0].topic;
+    if(!state.deck || state.deck.topic!==topic)state.deck={topic,used:[],recent:[]};
+    const {used,recent}=state.deck;
+    const count=s=>used.filter(card=>card.id===s.id).length;
+    let round=Math.min(...pool.map(count));
+    if(round>=3){used.length=0;round=0;}
+    const candidates=pool.filter(s=>count(s)===round);
+    const fresh=candidates.filter(s=>!recent.includes(s.id));
+    const cards=(fresh.length?fresh:candidates).flatMap(({id})=>
+      ['choose','strong','risky'].filter(form=>!used.some(c=>c.id===id && c.form===form))
+        .map(form=>({id,form})));
+    // Mix full choices with judging a proposed response, in either direction.
+    const last=used.at(-1);
+    const alternate=cards.filter(c=>last?.form==='choose' ? c.form!=='choose' : c.form==='choose');
+    const card=pick(last && alternate.length?alternate:cards);
+    if(card.form!=='choose'){
+      const recentQuestions=used.filter(c=>c.variant!=null).slice(-2);
+      card.variant=pick(judgments.middle.map((_,i)=>i).filter(i=>!recentQuestions.some(c=>c.variant===i)));
+    }
+    used.push(card);
+    recent.unshift(card.id);
+    recent.length=Math.min(recent.length,Math.floor(pool.length/2));
+    return card;
+  }
+
+  // Each return to a situation poses a different task, using only the
+  // student's version of the story and the responses written for it.
+  function gateContent(pool,card,level,good){
+    const s=pool.find(s=>s.id===card.id);
+    const response=kind=>s.choices.find(c=>c.kind===kind).label;
+    let question=s.ask,labels=[response('strong'),response('risky')],idea='';
+    if(card.form!=='choose'){
+      idea=response(card.form);
+      const [ask,yes,no]=(judgments[level]||judgments.middle)[card.variant??0];
+      question=ask;
+      labels=card.form==='strong'?[yes,no]:[no,yes];
+    }
+    if(good===1)labels.reverse();
+    return {situation:s.text,question,idea,labels};
+  }
+
+  function challenge(state,d,lane,pool,level){
     if(d>=state.burstAt && state.burst<=0){
       state.burst=10;
       state.burstAt=d+range(620,1040);
     }
     const {base,speed,seconds,progress}=pace(state,d);
     if(d>=state.gateAt){
-      const strong=scenario.choices.find(c=>c.kind==='strong') || scenario.choices[0];
-      const alternatives=scenario.choices.filter(c=>c.kind==='risky');
-      const other=pick(alternatives.length?alternatives:scenario.choices.filter(c=>c!==strong));
+      const card=drawGate(state,pool);
       const good=pick([0,1]);
-      const labels=good?[other.label,strong.label]:[strong.label,other.label];
-      const words=labels.join(' ').trim().split(/\s+/).length;
+      const content=gateContent(pool,card,level,good);
+      const words=content.labels.join(' ').trim().split(/\s+/).length;
       const reading=Math.max(2.75,Math.min(5.2,2.2+words*.095))+.6*(1-progress);
       // The center lane waits for an answer even when the approach is short.
       const at=d+Math.min(speed*reading,128-50*progress);
@@ -56,7 +138,7 @@ const RushRules = (() => {
       state.gateAt=at+range(96,165)*(1-.82*progress);
       // Even at top speed, occasionally chain a second or third obstacle.
       if(Math.random()<progress*.32)state.gateAt+=base*range(1.2,2.4);
-      return {type:'gate',at,good,labels};
+      return {type:'gate',at,good,card,...content};
     }
     const options=['hurdle','drums','cones','crates','gap','slide','moving'];
     if(Math.random()<progress*.75)options.splice(0,3);
@@ -101,6 +183,6 @@ const RushRules = (() => {
     if(!crash){state.clears++;return 'clear';}
     return ++state.crashes===1?'shield':'end';
   }
-  return {create,pace,advance,challenge,barLift,positions,resolve};
+  return {create,pace,advance,topicPool,gateContent,challenge,barLift,positions,resolve};
 })();
 if(typeof module!=='undefined')module.exports=RushRules;

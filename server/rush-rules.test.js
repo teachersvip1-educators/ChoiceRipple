@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const rules=require('../js/rush-rules');
-const scenario={choices:[{kind:'strong',label:'Help'},{kind:'risky',label:'Laugh'}]};
+const scenario=[{id:'sample',topic:'kindness',text:'A classmate falls.',ask:'What do you do?',choices:[{kind:'strong',label:'Help'},{kind:'risky',label:'Laugh'}]}];
 
 test('Grade bands control initial pace and spacing, then distance increases pressure',()=>{
   let speed=0,spacing=Infinity;
@@ -65,7 +65,8 @@ test('Random courses stay passable and gates get closer over long distances',()=
         let d=start;
         s.gateAt=d;
         const gate=rules.challenge(s,d,0,scenario);
-        assert.equal(gate.labels[gate.good],'Help');
+        if(gate.card.form==='choose')assert.equal(gate.labels[gate.good],'Help');
+        else assert.equal(gate.idea,gate.card.form==='strong'?'Help':'Laugh');
         d=gate.at;
         let last;
         while(d<s.gateAt){
@@ -94,4 +95,78 @@ test('Random courses stay passable and gates get closer over long distances',()=
     const mean=a=>a.reduce((sum,x)=>sum+x,0)/a.length;
     assert.ok(mean(intervals[1])<mean(intervals[0]));
   }finally{Math.random=random;}
+});
+
+test('Every topic uses the student’s wording and rotates through all three tasks without repeats',()=>{
+  const vm=require('node:vm'), fs=require('node:fs');
+  const rows=require('./content').readFiles();
+  const ctx={window:{}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../js/data.js'),'utf8'),ctx);
+  const D=ctx.window.CRData;
+  D.load(rows.map(r=>r.data),Object.fromEntries(rows.map(r=>[r.id,r.wording])));
+  const lookup=new Map(rows.map(r=>[r.id,r]));
+  for(const level of ['early','upper','middle','high','adult']){
+    // The library may be displaying a different grade when the run is resumed.
+    D.setLevel(level==='early'?'middle':'early');
+    const library=D.scenariosForLevel(level);
+    for(const topic of new Set(rows.map(r=>r.topic))){
+      const group=library.filter(s=>s.topic===topic);
+      const pool=rules.topicPool(library,group[0],level,D.hasLevel);
+      assert.equal(pool.length,group.length);
+      assert.ok(pool.length>1);
+      let state=rules.create(level);
+      const tasks=new Set(),situations=new Set();
+      let previous;
+      for(let i=0;i<=pool.length*3;i++){
+        if(i%pool.length===0)situations.clear();
+        state.gateAt=0;
+        const e=rules.challenge(state,0,0,pool,level);
+        const {id,form}=e.card, row=lookup.get(id);
+        assert.equal(row.topic,topic);
+        assert.notEqual(id,previous);
+        previous=id;
+        assert(!situations.has(id));situations.add(id);
+        if(i<pool.length*3){
+          assert(!tasks.has(id+':'+form));
+          tasks.add(id+':'+form);
+        }
+        const w=row.wording[level];
+        if(level==='early'||level==='upper')assert(w);
+        assert.equal(e.situation,w?.text||row.data.text);
+        const label=kind=>{
+          const c=row.data.choices.find(c=>c.kind===kind);
+          return w?w.choices[c.id].label:c.label;
+        };
+        if(form==='choose'){
+          assert.equal(e.question,w?.ask||row.data.ask);
+          assert.equal(e.labels[e.good],label('strong'));
+          assert.equal(e.labels[1-e.good],label('risky'));
+        }else{
+          assert.equal(e.idea,label(form));
+          const opposite=rules.gateContent(pool,{...e.card,form:form==='strong'?'risky':'strong'},level,e.good);
+          assert.equal(e.labels[e.good],opposite.labels[1-e.good]);
+        }
+        assert(e.question && e.labels.every(Boolean));
+        assert.notEqual(e.labels[0],e.labels[1]);
+        const saved=JSON.parse(JSON.stringify({state,e}));
+        state=saved.state;
+        const resumed=rules.gateContent(pool,saved.e.card,level,e.good);
+        assert.deepEqual(resumed,{question:e.question,idea:e.idea,situation:e.situation,labels:e.labels});
+      }
+    }
+  }
+});
+
+test('Keep younger readers out of missing grade variants and ignore unrelated topics',()=>{
+  const other={...scenario[0],id:'different',topic:'other'};
+  const missing={...scenario[0],id:'missing'};
+  const library=[...scenario,missing,other];
+  assert.deepEqual(rules.topicPool(library,scenario[0],'early',id=>id!=='missing'),scenario);
+  for(const level of ['early','upper','middle','high','adult']){
+    const card={id:'sample',form:'risky',variant:0};
+    const gate=rules.gateContent(scenario,card,level,1);
+    assert.equal(gate.idea,'Laugh');
+    assert.equal(gate.labels[1],{early:'No',upper:'It could make things worse',middle:'It could make things harder',
+      high:'It could make things worse',adult:'Likely to make things worse'}[level]);
+  }
 });
