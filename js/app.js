@@ -1268,23 +1268,23 @@
   function viewHome() {
     const visitor=showVisitorDemos();
     return '<div class="page">' +
-      (visitor ? '<section class="explore" aria-labelledby="explore-title">' +
-        '<h1 id="explore-title">Explore <span>ChoiceLabs</span></h1>' +
-        '<p>Try either experience for free. No account needed.</p>' +
-        '<div class="explore-options">' +
-          '<article>' + art('joke','art-card') +
-            '<h2>Preview a Scenario</h2><p>Explore a real-life situation, make a choice, and reflect.</p>' +
-            '<a class="btn" href="#/preview/joke">Try Scenario Demo</a></article>' +
-          runnerEntry(true) +
-        '</div><p class="demo-note">Demo progress and credits are for preview purposes only.</p></section>' : '') +
       '<section class="hero solo">' +
         '<div class="hero-copy"><p class="eyebrow">' + ICON.ripple + ' BUILD CONFIDENCE FOR REAL-LIFE CHOICES</p>' +
-          (visitor ? '<h2>Practice for real life</h2>' : '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>') +
+          (visitor ? '<h1 class="visitor-title">Practice for real life</h1>' : '<h1>Practice what to do in real-life situations, <span class="accent">before or after they happen.</span></h1>') +
           '<p class="lede">ChoiceLabs helps students practice real-life situations, think through their choices, and learn what they can do next. Parents and teachers can assign practice and follow their progress.</p>' +
           '<div class="who3">' + whoCard('teacher') + whoCard('parent') + whoCard('code') + '</div>' +
           (MODE === 'guest' ? '<p class="who3-login"><a href="#/student">Student sign-in</a> · <a href="#/pricing">See pricing</a></p>' : '') + '</div>' +
       '</section>' +
 
+      (visitor ? '<section class="explore" aria-labelledby="explore-title">' +
+        '<h2 id="explore-title">Explore <span>ChoiceLabs</span></h2>' +
+        '<p>Try either experience for free. No account needed.</p>' +
+        '<div class="explore-options">' +
+          '<article>' + art('joke','art-card') +
+            '<h3>Preview a Scenario</h3><p>Explore a real-life situation, make a choice, and reflect.</p>' +
+            '<a class="btn" href="#/preview/joke">Try Scenario Demo</a></article>' +
+          runnerEntry(true) +
+        '</div><p class="demo-note">Demo progress and credits are for preview purposes only.</p></section>' : '') +
       (visitor ? '<a class="btn ghost" href="#/preview/newschool">Preview a faith-based scenario ' + ICON.arrow + '</a>' :
       runnerEntry(false) +
       '<section class="block"><div class="block-head"><h2>Preview a practice</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
@@ -1554,7 +1554,7 @@
     if(visitor)return '<article class="explore-game">' +
       '<div><img src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road">' +
         '<span>Play as Alex, who has already completed a sample reflection.</span></div>' +
-      '<h2>Campus Rush Demo</h2><p>Try the runner game using a sample student profile.</p>' +
+      '<h3>Campus Rush Demo</h3><p>Try the runner game using a sample student profile.</p>' +
       '<a class="btn" href="#/runner/demo">Try Game Demo</a></article>';
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
       'Finish a scenario and its reflection to earn one run.</p></div><a class="btn sun" href="#/runner">Go to runner</a></section>';
