@@ -1277,15 +1277,15 @@
       '</section>' +
 
       (visitor ? '<section class="explore" aria-labelledby="explore-title">' +
-        '<h2 id="explore-title">Explore <span>ChoiceLabs</span></h2>' +
-        '<p>Try either experience for free. No account needed.</p>' +
+        '<div class="block-head"><h2 id="explore-title">Explore ChoiceLabs</h2>' +
+        '<p>Try either experience for free. No account needed.</p></div>' +
         '<div class="explore-options">' +
-          '<article>' + art('joke','art-card') +
+          '<article class="pcard">' + art('joke','art-card') +
             '<h3>Preview a Scenario</h3><p>Explore a real-life situation, make a choice, and reflect.</p>' +
-            '<a class="btn" href="#/preview/joke">Try Scenario Demo</a></article>' +
+            '<a class="btn primary" href="#/preview/joke">Try Scenario Demo</a></article>' +
           runnerEntry(true) +
-        '</div><p class="demo-note">Demo progress and credits are for preview purposes only.</p></section>' : '') +
-      (visitor ? '<a class="btn ghost" href="#/preview/newschool">Preview a faith-based scenario ' + ICON.arrow + '</a>' :
+        '</div><div class="demo-note"><p>Demo progress and credits are for preview purposes only.</p>' +
+          '<a href="#/preview/newschool">Preview a faith-based scenario ' + ICON.arrow + '</a></div></section>' :
       runnerEntry(false) +
       '<section class="block"><div class="block-head"><h2>Preview a practice</h2><p>No sign-in needed. Nothing is saved while you preview.</p></div>' +
         '<div class="pgrid' + (D.featured.length === 2 ? ' two' : '') + '">' + D.featured.map(previewCard).join('') + '</div></section>') +
@@ -1551,11 +1551,10 @@
         : '<a class="btn small ' + (done ? 'ghost' : 'primary') + '" href="#/practice/' + s.id + '">' + (done ? 'Practice again' : started ? 'Keep going' : 'Start') + '</a>') + '</article>';
   }
   function runnerEntry(visitor) {
-    if(visitor)return '<article class="explore-game">' +
-      '<div><img src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road">' +
-        '<span>Play as Alex, who has already completed a sample reflection.</span></div>' +
-      '<h3>Campus Rush Demo</h3><p>Try the runner game using a sample student profile.</p>' +
-      '<a class="btn" href="#/runner/demo">Try Game Demo</a></article>';
+    if(visitor)return '<article class="pcard explore-game">' +
+      '<img src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road">' +
+      '<h3>Campus Rush Demo</h3><p>Play as Alex, who has already completed a sample reflection.</p>' +
+      '<a class="btn primary" href="#/runner/demo">Try Game Demo</a></article>';
     return '<section class="run-card"><img class="rush-cover" src="/img/campus-rush.png" alt="Runner collecting gold coins on a tree-lined road"><div><small>ChoiceLabs Runner</small><h2>Campus Rush</h2><p>' +
       'Finish a scenario and its reflection to earn one run.</p></div><a class="btn sun" href="#/runner">Go to runner</a></section>';
   }
